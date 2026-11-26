@@ -4,13 +4,19 @@
  * de hoy, así el Dashboard y las Métricas se ven "vivos" el día de la presentación.
  *
  * Uso (desde backend/):
- *   npm run seed:demo                         → solo carga si la base no tiene alumnos
- *   npm run seed:demo -- --reset=<nombre_db>  → BORRA alumnos, talleres, cuotas, pagos, etc. y recarga
- *   ... --portal-password=<clave>             → además crea un acceso de demo al Portal del Socio
- *                                               (familia.demo@argdelsud.com) vinculado a dos hermanos
+ *   npm run seed:demo                            → solo carga si la base no tiene alumnos
+ *   npm run seed:demo -- --archivar=<nombre_db>  → da de BAJA LÓGICA lo que haya (no borra nada) y carga la demo al lado
+ *   npm run seed:demo -- --reset=<nombre_db>     → BORRA alumnos, talleres, cuotas, pagos, etc. y recarga
+ *                                                  (solo para bases locales o de prueba)
+ *   ... --portal-password=<clave>                → además crea un acceso de demo al Portal del Socio
+ *                                                  (familia.demo@argdelsud.com) vinculado a dos hermanos
  *
- * Nunca toca usuarios, roles ni días. El --reset exige escribir el nombre de la base
- * (el que figura en DATABASE_URL) para que no se pueda correr por accidente.
+ * Nunca toca usuarios, roles ni días. --archivar y --reset exigen escribir el nombre de la base
+ * (el que figura en DATABASE_URL) para que no se puedan correr por accidente.
+ *
+ * --archivar respeta la regla del sistema (nada se borra): desactiva alumnos, profesores, talleres,
+ * inscripciones, becas, accesos del portal y novedades, y anula las cuotas pendientes sin pagos.
+ * Los pagos, las cuotas cobradas, las asistencias y la auditoría quedan como están.
  */
 import "dotenv/config";
 import bcrypt from "bcrypt";
@@ -84,9 +90,34 @@ async function main() {
     console.log(`\nBase de datos: ${nombreDb} en ${url.hostname}:${url.port || 5432}`);
 
     const resetArg = process.argv.find((a) => a.startsWith("--reset"));
+    const archivarArg = process.argv.find((a) => a.startsWith("--archivar"));
     const existentes = await prisma.alumno.count();
 
-    if (resetArg) {
+    if (resetArg && archivarArg) {
+        console.error("\n✖ Elegí una sola opción: --archivar (no borra nada) o --reset (borra).\n");
+        process.exit(1);
+    }
+
+    if (archivarArg) {
+        if (archivarArg !== `--archivar=${nombreDb}`) {
+            console.error(`\n✖ Para dar de baja lo actual y cargar la demo tenés que confirmar el nombre de la base:\n    npm run seed:demo -- --archivar=${nombreDb}\n`);
+            process.exit(1);
+        }
+        console.log("Dando de baja (lógica) los datos actuales. No se borra nada...");
+        const [accesos, novedades, becas, cuotas, inscripciones, talleres, profesores, alumnos] = await prisma.$transaction([
+            prisma.usuarioAlumno.updateMany({ where: { activo: true }, data: { activo: false } }),
+            prisma.novedad.updateMany({ where: { activo: true }, data: { activo: false } }),
+            prisma.beca.updateMany({ where: { activa: true }, data: { activa: false } }),
+            // Las cuotas con pagos vigentes no se tocan: son deuda o cobros reales
+            prisma.cuota.updateMany({ where: { estado: "pendiente", pagos: { none: { anulado: false } } }, data: { estado: "anulada" } }),
+            prisma.inscripcion.updateMany({ where: { activa: true }, data: { activa: false } }),
+            prisma.taller.updateMany({ where: { activo: true }, data: { activo: false } }),
+            prisma.profesor.updateMany({ where: { activo: true }, data: { activo: false } }),
+            prisma.alumno.updateMany({ where: { activo: true }, data: { activo: false } }),
+        ]);
+        console.log(`   ${alumnos.count} alumnos, ${profesores.count} profesores y ${talleres.count} talleres desactivados · ${inscripciones.count} inscripciones y ${becas.count} becas dadas de baja`);
+        console.log(`   ${cuotas.count} cuotas pendientes anuladas · ${accesos.count} accesos del portal y ${novedades.count} novedades desactivados`);
+    } else if (resetArg) {
         if (resetArg !== `--reset=${nombreDb}`) {
             console.error(`\n✖ Para borrar y recargar tenés que confirmar el nombre de la base:\n    npm run seed:demo -- --reset=${nombreDb}\n`);
             process.exit(1);
@@ -107,7 +138,7 @@ async function main() {
             prisma.auditLog.deleteMany(),
         ]);
     } else if (existentes > 0) {
-        console.error(`\n✖ La base ya tiene ${existentes} alumnos. No se cargó nada.\n  Si querés reemplazarlos por los datos de demo:\n    npm run seed:demo -- --reset=${nombreDb}\n`);
+        console.error(`\n✖ La base ya tiene ${existentes} alumnos. No se cargó nada.\n  Para darlos de baja (sin borrar nada) y cargar la demo al lado:\n    npm run seed:demo -- --archivar=${nombreDb}\n`);
         process.exit(1);
     }
 
@@ -118,9 +149,17 @@ async function main() {
     const diaId = new Map(dias.map((d) => [d.nombre, d.id]));
     if (diaId.size < 7) throw new Error("Falta el catálogo de días. Corré primero `npm run seed`.");
 
+    // De acá en adelante se trabaja solo con las filas que carga este script: si la base
+    // ya tenía datos (modo --archivar), los anteriores no se mezclan con la demo.
+
     // ─── Profesores y talleres ───
-    await prisma.profesor.createMany({ data: PROFESORES });
-    const profes = new Map((await prisma.profesor.findMany()).map((p) => [p.dni, p.id]));
+    // El DNI es único: si el profesor ya existía se lo reactiva en vez de duplicarlo
+    for (const p of PROFESORES) {
+        await prisma.profesor.upsert({ where: { dni: p.dni }, update: { ...p, activo: true }, create: p });
+    }
+    const profes = new Map(
+        (await prisma.profesor.findMany({ where: { dni: { in: PROFESORES.map((p) => p.dni) } } })).map((p) => [p.dni, p.id]),
+    );
 
     // Vigentes alrededor de hoy: la temporada empezó hace 8 meses y termina dentro de 4
     const inicio = periodo(MESES_TEMPORADA);
@@ -128,16 +167,23 @@ async function main() {
     const fechaInicio = fechaUTC(inicio.anio, inicio.mes, 1);
     const fechaFin = fechaUTC(fin.anio, fin.mes, diasDelMes(fin.anio, fin.mes));
 
+    const idsTalleres: number[] = [];
     for (const t of TALLERES) {
-        await prisma.taller.create({
+        const creado = await prisma.taller.create({
             data: {
                 nombre: t.nombre, categoria: t.categoria, precio_mensual: t.precio, cupo_maximo: t.cupo,
                 profesor_id: profes.get(t.profe)!, fecha_inicio: fechaInicio, fecha_fin: fechaFin,
                 tallerDias: { create: t.dias.map(([dia, hi, hf]) => ({ dia_id: diaId.get(dia)!, hora_inicio: horaUTC(hi), hora_fin: horaUTC(hf) })) },
             },
+            select: { id: true },
         });
+        idsTalleres.push(creado.id);
     }
-    const talleres = await prisma.taller.findMany({ include: { tallerDias: { include: { dia: true } } } });
+    const talleres = await prisma.taller.findMany({
+        where: { id: { in: idsTalleres } },
+        orderBy: { id: "asc" },
+        include: { tallerDias: { include: { dia: true } } },
+    });
     const tallerPorNombre = new Map(talleres.map((t) => [t.nombre, t]));
 
     // ─── Alumnos ───
@@ -164,9 +210,16 @@ async function main() {
             mujer,
         };
     });
+    // El DNI es único: si alguno ya está en uso (datos anteriores), se corre al siguiente libre
+    const dnisEnUso = new Set((await prisma.alumno.findMany({ select: { dni: true } })).map((a) => a.dni));
+    for (const a of alumnosData) {
+        while (dnisEnUso.has(a.dni)) a.dni = String(Number(a.dni) + 1);
+        dnisEnUso.add(a.dni);
+    }
     await prisma.alumno.createMany({ data: alumnosData.map(({ mujer: _m, ...a }) => a) });
-    const alumnos = await prisma.alumno.findMany({ orderBy: { id: "asc" } });
-    const esMujer = new Map(alumnos.map((a, i) => [a.id, alumnosData[i].mujer]));
+    const alumnos = await prisma.alumno.findMany({ where: { dni: { in: alumnosData.map((a) => a.dni) } }, orderBy: { id: "asc" } });
+    const mujerPorDni = new Map(alumnosData.map((a) => [a.dni, a.mujer]));
+    const esMujer = new Map(alumnos.map((a) => [a.id, mujerPorDni.get(a.dni)!]));
 
     // ─── Inscripciones ───
     // La mayoría se inscribió al arrancar la temporada; algunos se sumaron después
@@ -195,7 +248,11 @@ async function main() {
         }
     }
     await prisma.inscripcion.createMany({ data: inscripcionesData });
-    const inscripciones = await prisma.inscripcion.findMany({ include: { taller: true } });
+    const inscripciones = await prisma.inscripcion.findMany({
+        where: { taller_id: { in: idsTalleres } },
+        orderBy: { id: "asc" },
+        include: { taller: true },
+    });
 
     // ─── Becas ───
     const MOTIVOS: [number, string][] = [[50, "Situación económica familiar"], [25, "Hermanos en el club"], [30, "Mérito deportivo"], [50, "Hijo/a de personal del club"], [100, "Beca completa — convenio municipal"], [25, "Hermanos en el club"]];

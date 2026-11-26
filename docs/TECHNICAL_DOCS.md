@@ -555,7 +555,8 @@ Las columnas de pagos y horarios se agregan con `database/06_baja_logica.sql`; e
 que existan y, si faltan, se detiene con un mensaje que indica qué script correr.
 
 Los únicos borrados físicos que quedan son herramientas de desarrollo, fuera de la aplicación:
-`npm run seed:demo -- --reset=…` y `database/99_drop_all.sql`.
+`npm run seed:demo -- --reset=…` y `database/99_drop_all.sql`. Para cargar la demo en una base que ya tiene datos
+se usa `npm run seed:demo -- --archivar=…`, que da de baja lo anterior sin borrarlo.
 
 ### 6.4.3 Portal del socio
 

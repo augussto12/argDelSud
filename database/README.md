@@ -56,15 +56,20 @@ todo con fechas relativas a hoy (el Dashboard y las Métricas se ven con datos r
 
 ```bash
 cd backend
-npm run seed:demo                          # solo si la base no tiene alumnos
-npm run seed:demo -- --reset=<nombre_db>   # ⚠️ borra alumnos/talleres/cuotas/pagos y recarga
-npm run seed:demo -- --reset=<nombre_db> --portal-password=<clave>   # además crea un acceso de demo al portal
+npm run seed:demo                             # solo si la base no tiene alumnos
+npm run seed:demo -- --archivar=<nombre_db>   # da de baja lógica lo que haya (no borra nada) y carga la demo al lado
+npm run seed:demo -- --reset=<nombre_db>      # ⚠️ BORRA alumnos/talleres/cuotas/pagos y recarga (solo bases locales o de prueba)
+npm run seed:demo -- --archivar=<nombre_db> --portal-password=<clave>   # además crea un acceso de demo al portal
 ```
+
+`--archivar` es la opción para una base que ya se está usando: desactiva alumnos, profesores, talleres, inscripciones,
+becas, accesos del portal y novedades, y anula las cuotas pendientes sin pagos. Los pagos, las cuotas cobradas,
+las asistencias y la auditoría quedan como están, y lo anterior se sigue viendo con el filtro **Inactivos**.
 
 Con `--portal-password` se crea el usuario `familia.demo@argdelsud.com` (con la clave que elijas) vinculado a dos hermanos,
 para mostrar el Portal del Socio. Sin ese parámetro no se crea ningún usuario.
 
-No toca usuarios, roles ni días. El `--reset` exige escribir el nombre de la base para evitar accidentes.
+No toca usuarios, roles ni días. `--archivar` y `--reset` exigen escribir el nombre de la base para evitar accidentes.
 
 ### Borrar todo y empezar de cero (⚠️ DESTRUCTIVO)
 ```bash
