@@ -8,7 +8,7 @@ import TablePagination from '../../shared/components/TablePagination';
 import EstadoFiltro from '../../shared/components/EstadoFiltro';
 import { useToastStore } from '../../shared/hooks/useToastStore';
 import { showConfirm } from '../../shared/hooks/useConfirmStore';
-import { useEsAdmin } from '../../shared/hooks/useAuthStore';
+import { useEsAdmin, useEsProfesor } from '../../shared/hooks/useAuthStore';
 import { getErrorMessage } from '../../shared/utils/apiError';
 import AlumnoFormModal from './components/AlumnoFormModal';
 import AlumnoAsistenciaModal from './components/AlumnoAsistenciaModal';
@@ -16,6 +16,7 @@ import { useDebounce } from '../../shared/hooks/useDebounce';
 
 export default function AlumnosPage() {
   const esAdmin = useEsAdmin();
+  const esProfesor = useEsProfesor();
   const [alumnos, setAlumnos] = useState<Alumno[]>([]);
   const [search, setSearch] = useState('');
   const [verActivos, setVerActivos] = useState(true);
@@ -78,6 +79,7 @@ export default function AlumnosPage() {
     ? errorCarga
     : debouncedSearch.trim()
       ? `No hay alumnos ${verActivos ? 'activos' : 'inactivos'} que coincidan con "${debouncedSearch.trim()}"`
+      : esProfesor ? 'Todavía no tenés alumnos inscriptos en tus cursos'
       : verActivos ? 'Todavía no hay alumnos cargados' : 'No hay alumnos inactivos';
 
   const acciones = (a: Alumno, size: number) => (
@@ -110,8 +112,8 @@ export default function AlumnosPage() {
     <div className="animate-slideUp space-y-5">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-heading">Alumnos</h1>
-          <p className="text-sm text-muted mt-0.5">Gestión de alumnos del club</p>
+          <h1 className="text-2xl font-bold text-heading">{esProfesor ? 'Mis alumnos' : 'Alumnos'}</h1>
+          <p className="text-sm text-muted mt-0.5">{esProfesor ? 'Los alumnos inscriptos en tus cursos' : 'Gestión de alumnos del club'}</p>
         </div>
         {esAdmin && (
           <button onClick={() => { setEditingAlumno(null); setShowForm(true); }}
@@ -128,7 +130,7 @@ export default function AlumnosPage() {
             value={search} onChange={(e) => setSearch(e.target.value)}
             className="w-full pl-10 pr-4 py-2.5 rounded-xl border bg-input border-input text-sm text-heading placeholder:text-secondary-400 transition-colors" />
         </div>
-        <EstadoFiltro value={verActivos} onChange={setVerActivos} />
+        {!esProfesor && <EstadoFiltro value={verActivos} onChange={setVerActivos} />}
       </div>
 
       {/* Mobile card view */}

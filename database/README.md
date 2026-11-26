@@ -15,6 +15,7 @@ database/
 ├── 05_audit_logs.sql   ← Tabla de auditoría (obligatoria: el backend la usa)
 ├── 06_baja_logica.sql  ← Columnas de baja lógica en pagos y horarios (para bases ya creadas)
 ├── 07_portal_socio.sql ← Portal del socio: rol "socio", accesos de familias y novedades
+├── 08_profesor_usuario.sql ← Vincula cada usuario profesor con su ficha (ve solo sus cursos)
 └── 99_drop_all.sql     ← ⚠️ Elimina todo (solo en dev)
 ```
 
@@ -27,6 +28,7 @@ psql -U user -d mydb -f database/01_tables.sql
 psql -U user -d mydb -f database/02_indexes.sql
 psql -U user -d mydb -f database/05_audit_logs.sql
 psql -U user -d mydb -f database/07_portal_socio.sql
+psql -U user -d mydb -f database/08_profesor_usuario.sql
 psql -U user -d mydb -f database/03_seed.sql
 ```
 
@@ -38,9 +40,10 @@ Si la base se creó antes de la baja lógica de pagos y horarios, hay que correr
 ```bash
 psql -U user -d mydb -f database/06_baja_logica.sql
 psql -U user -d mydb -f database/07_portal_socio.sql
+psql -U user -d mydb -f database/08_profesor_usuario.sql
 ```
 
-- **06** es obligatorio: sin él el backend no arranca.
+- **06** y **08** son obligatorios: sin ellos el backend no arranca.
 - **07** habilita el Portal del Socio. Si no se corre, el resto del sistema funciona igual y el portal avisa que falta.
   Si la aplicación se conecta con un usuario que no es el dueño de las tablas, descomentar los `GRANT` del final del script.
 
@@ -60,6 +63,7 @@ npm run seed:demo                             # solo si la base no tiene alumnos
 npm run seed:demo -- --archivar=<nombre_db>   # da de baja lógica lo que haya (no borra nada) y carga la demo al lado
 npm run seed:demo -- --reset=<nombre_db>      # ⚠️ BORRA alumnos/talleres/cuotas/pagos y recarga (solo bases locales o de prueba)
 npm run seed:demo -- --archivar=<nombre_db> --portal-password=<clave>   # además crea un acceso de demo al portal
+npm run seed:demo -- --solo-accesos --profesor-password=<clave>         # no toca datos: solo crea el usuario de un profesor de la demo
 ```
 
 `--archivar` es la opción para una base que ya se está usando: desactiva alumnos, profesores, talleres, inscripciones,
@@ -68,6 +72,10 @@ las asistencias y la auditoría quedan como están, y lo anterior se sigue viend
 
 Con `--portal-password` se crea el usuario `familia.demo@argdelsud.com` (con la clave que elijas) vinculado a dos hermanos,
 para mostrar el Portal del Socio. Sin ese parámetro no se crea ningún usuario.
+
+Con `--profesor-password` se crea el usuario `carlos.gomez@argdelsud.com` (rol profesor), que es el profesor de dos
+talleres de la demo: sirve para mostrar la pantalla **Mis cursos**. `--solo-accesos` crea esos usuarios (o les renueva
+la clave) sobre los datos que ya están cargados, sin tocar nada más.
 
 No toca usuarios, roles ni días. `--archivar` y `--reset` exigen escribir el nombre de la base para evitar accidentes.
 

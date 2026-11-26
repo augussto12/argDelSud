@@ -98,11 +98,17 @@ export const ROLES_STAFF = ['superadmin', 'admin', 'profesor'];
 /** Usuarios del portal del socio (familias). */
 export const ROL_SOCIO = 'socio';
 
+/** Un usuario con este rol ES un profesor: ve solo sus cursos y sus alumnos. */
+export const ROL_PROFESOR = 'profesor';
+
 /** ¿El usuario actual puede crear/editar/desactivar registros? (un profesor solo consulta y pasa lista) */
 export const useEsAdmin = () => useAuthStore((s) => Boolean(s.user && ROLES_ADMIN.includes(s.user.rol)));
 
-/** Pantalla inicial según el rol: admin al Dashboard, profesor a pasar lista, socio a su portal. */
+export const useEsProfesor = () => useAuthStore((s) => s.user?.rol === ROL_PROFESOR);
+
+/** Pantalla inicial según el rol: admin al Dashboard, profesor a sus cursos, socio a su portal. */
 export const homeDelRol = (rol?: string) => {
   if (rol === ROL_SOCIO) return '/portal';
+  if (rol === ROL_PROFESOR) return '/mis-cursos';
   return rol && ROLES_ADMIN.includes(rol) ? '/' : '/asistencia';
 };

@@ -16,6 +16,7 @@ import {
   ScrollText,
   BarChart3,
   Smartphone,
+  BookOpen,
 } from 'lucide-react';
 import escudo from '../../../assets/argdelsur.png';
 import type { User } from '../../types';
@@ -25,14 +26,16 @@ interface NavItem {
   label: string;
   icon: typeof LayoutDashboard;
   roles?: string[]; // Si está definido, solo estos roles lo ven
+  labelProfesor?: string; // Cómo se llama la sección para un profesor
 }
 
 const allNavItems: NavItem[] = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard, roles: ['superadmin', 'admin'] },
-  { to: '/alumnos', label: 'Alumnos', icon: Users },
-  { to: '/profesores', label: 'Profesores', icon: GraduationCap },
-  { to: '/talleres', label: 'Talleres', icon: Building2 },
-  { to: '/asistencia', label: 'Asistencia', icon: ClipboardCheck },
+  { to: '/mis-cursos', label: 'Mis cursos', icon: BookOpen, roles: ['profesor'] },
+  { to: '/alumnos', label: 'Alumnos', icon: Users, labelProfesor: 'Mis alumnos' },
+  { to: '/profesores', label: 'Profesores', icon: GraduationCap, roles: ['superadmin', 'admin'] },
+  { to: '/talleres', label: 'Talleres', icon: Building2, roles: ['superadmin', 'admin'] },
+  { to: '/asistencia', label: 'Asistencia', icon: ClipboardCheck, labelProfesor: 'Pasar lista' },
   { to: '/tesoreria', label: 'Tesorería', icon: DollarSign, roles: ['superadmin', 'admin'] },
   { to: '/becas', label: 'Becas', icon: Award, roles: ['superadmin', 'admin'] },
   { to: '/metricas', label: 'Métricas', icon: BarChart3, roles: ['superadmin', 'admin'] },
@@ -47,7 +50,9 @@ export default function Sidebar() {
   const location = useLocation();
 
   // Filtrar items por rol del usuario
-  const navItems = allNavItems.filter(item => !item.roles || (user?.rol && item.roles.includes(user.rol)));
+  const navItems = allNavItems
+    .filter(item => !item.roles || (user?.rol && item.roles.includes(user.rol)))
+    .map(item => (user?.rol === 'profesor' && item.labelProfesor ? { ...item, label: item.labelProfesor } : item));
 
   // Desktop sidebar width: open=256px, collapsed=72px
   // Mobile: full overlay drawer

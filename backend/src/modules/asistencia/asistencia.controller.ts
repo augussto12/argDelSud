@@ -7,6 +7,7 @@ import { handleError, HttpError } from "../../shared/utils/httpError";
 import { parseFecha } from "../../shared/utils/fechas";
 import { queryInt, queryString } from "../../shared/utils/parseQuery";
 import { INSCRIPCION_VIGENTE } from "../talleres/talleres.controller";
+import { esProfesor, exigirAlumnoPropio, exigirTallerPropio, filtroTalleres } from "../../shared/utils/alcanceProfesor";
 
 type AlumnoLista = { id: number; nombre: string; apellido: string; dni: string };
 
@@ -21,7 +22,8 @@ export const registrarAsistencia = async (req: AuthRequest, res: Response): Prom
         const fechaDate = parseFecha(fecha)!;
         const userId = req.user?.id ?? null;
 
-        const taller = await prisma.taller.findUnique({ where: { id: taller_id }, select: { id: true } });
+        // Un profesor solo puede pasar lista en los talleres que dicta
+        const taller = await prisma.taller.findFirst({ where: { id: taller_id, ...filtroTalleres(req) }, select: { id: true } });
         if (!taller) throw new HttpError(404, "Taller no encontrado.");
 
         // Solo se puede marcar a quien está inscripto hoy, o a quien ya tenía registro ese día
@@ -71,6 +73,8 @@ export const getAsistenciaPorTallerFecha = async (req: AuthRequest, res: Respons
         const fecha = parseFecha(fechaParam);
         if (!fecha) throw new HttpError(400, "Fecha inválida.");
 
+        await exigirTallerPropio(req, taller_id);
+
         const [inscripciones, asistencias] = await Promise.all([
             prisma.inscripcion.findMany({
                 where: { taller_id, ...INSCRIPCION_VIGENTE },
@@ -110,7 +114,11 @@ export const getAsistenciaAlumno = async (req: AuthRequest, res: Response): Prom
         const desde = queryString(req.query.desde);
         const hasta = queryString(req.query.hasta);
 
+        // Un profesor ve el historial de sus alumnos, y solo lo que pasó en sus talleres
+        await exigirAlumnoPropio(req, alumno_id);
+
         const where: any = { alumno_id };
+        if (esProfesor(req)) where.taller = filtroTalleres(req);
         if (taller_id !== undefined) where.taller_id = taller_id;
         if (desde || hasta) {
             where.fecha = {};

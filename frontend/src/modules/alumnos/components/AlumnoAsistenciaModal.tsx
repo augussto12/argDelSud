@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Check, X as XIcon, ClipboardCheck } from 'lucide-react';
 import api from '../../../shared/api/client';
-import type { Alumno } from '../../../shared/types';
 import Modal from '../../../shared/components/Modal';
 import Spinner from '../../../shared/components/Spinner';
 import { fmtFecha, diaDeLaSemana } from '../../../shared/utils/format';
@@ -16,8 +15,17 @@ interface Registro {
 
 interface Resumen { total: number; presentes: number; ausentes: number; porcentaje: number }
 
+/** Lo mínimo que hace falta para mostrar el historial (lo usan Alumnos y Mis cursos). */
+export interface AlumnoParaHistorial {
+  id: number;
+  nombre: string;
+  apellido: string;
+  dni?: string | null;
+  inscripciones?: { taller?: { id: number; nombre: string } }[];
+}
+
 /** Historial de asistencia de un alumno, con filtro por taller. */
-export default function AlumnoAsistenciaModal({ alumno, onClose }: { alumno: Alumno; onClose: () => void }) {
+export default function AlumnoAsistenciaModal({ alumno, onClose }: { alumno: AlumnoParaHistorial; onClose: () => void }) {
   const [registros, setRegistros] = useState<Registro[]>([]);
   const [resumen, setResumen] = useState<Resumen | null>(null);
   const [tallerId, setTallerId] = useState('');
@@ -54,7 +62,7 @@ export default function AlumnoAsistenciaModal({ alumno, onClose }: { alumno: Alu
 
   return (
     <Modal open onClose={onClose} title="Historial de asistencia">
-      <p className="text-sm text-muted mb-5 -mt-4">{alumno.apellido}, {alumno.nombre} · DNI {alumno.dni}</p>
+      <p className="text-sm text-muted mb-5 -mt-4">{alumno.apellido}, {alumno.nombre}{alumno.dni ? ` · DNI ${alumno.dni}` : ''}</p>
 
       {talleres.length > 1 && (
         <select value={tallerId} onChange={e => setTallerId(e.target.value)} aria-label="Filtrar por taller"

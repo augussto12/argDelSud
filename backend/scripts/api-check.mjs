@@ -1,5 +1,5 @@
-// Chequeo de regresión de la API: ~100 pruebas sobre auth, permisos, alumnos, talleres,
-// cuotas, pagos, becas, asistencia, usuarios, métricas y portal del socio.
+// Chequeo de regresión de la API: ~125 pruebas sobre auth, permisos, alumnos, talleres,
+// cuotas, pagos, becas, asistencia, usuarios, métricas, vista del profesor y portal del socio.
 //
 // ⚠️  CREA Y DESACTIVA DATOS DE PRUEBA (alumnos "Prueba", un taller "Taller Probe", un usuario
 //     probe…@test.com) y genera las cuotas del mes en curso. Correrlo SOLO contra una base de
@@ -246,6 +246,73 @@ check('profesor NO puede ver becas', r.status === 403, `status ${r.status}`);
 r = await call('GET', '/talleres?activo=true', undefined, tkProfe);
 check('profesor puede ver talleres', r.status === 200, `status ${r.status}`);
 
+// ─── Vista del profesor ───
+// Un usuario con rol profesor ES un profesor: queda con su ficha sin que nadie la vincule,
+// y ve solo sus cursos y los alumnos inscriptos en ellos.
+check('al crear un usuario con rol profesor se le crea su ficha', usrProfe?.profesor?.id > 0, `profesor=${JSON.stringify(usrProfe?.profesor)}`);
+r = await call('GET', '/profesores?search=Probe');
+check('ese profesor aparece en la pantalla Profesores, con su usuario', (r.json.data || []).some(p => p.id === usrProfe.profesor.id && p.usuario?.id === usrProfe.id), `status ${r.status}`);
+
+// Todavía no dicta ningún taller: no ve nada de los demás
+r = await call('GET', '/mis-cursos', undefined, tkProfe);
+check('profesor sin cursos: Mis cursos responde vacío', r.status === 200 && r.json.data.cursos.length === 0 && r.json.data.profesor?.id === usrProfe.profesor.id, `status ${r.status}`);
+r = await call('GET', '/talleres', undefined, tkProfe);
+check('profesor NO ve talleres de otros profesores', r.status === 200 && r.json.data.length === 0, `ve ${r.json.data?.length}`);
+r = await call('GET', '/alumnos', undefined, tkProfe);
+check('profesor NO ve alumnos que no son suyos', r.status === 200 && r.json.data.length === 0, `ve ${r.json.data?.length}`);
+r = await call('GET', `/talleres/${taller.id}`, undefined, tkProfe);
+check('profesor NO abre un taller ajeno (404)', r.status === 404, `status ${r.status}`);
+r = await call('GET', `/asistencias/taller/${taller.id}?fecha=${hoyAR}`, undefined, tkProfe);
+check('profesor NO ve la lista de un taller ajeno (404)', r.status === 404, `status ${r.status}`);
+r = await call('POST', '/asistencias', { taller_id: taller.id, fecha: hoyAR, asistencias: [{ alumno_id: alumnoA.id, presente: false }] }, tkProfe);
+check('profesor NO puede pasar lista en un taller ajeno (404)', r.status === 404, `status ${r.status}`);
+r = await call('GET', `/asistencias/alumno/${alumnoA.id}`, undefined, tkProfe);
+check('profesor NO ve el historial de un alumno ajeno (404)', r.status === 404, `status ${r.status}`);
+r = await call('GET', `/alumnos/${alumnoA.id}`, undefined, tkProfe);
+check('profesor NO abre la ficha de un alumno ajeno (404)', r.status === 404, `status ${r.status}`);
+r = await call('GET', '/profesores', undefined, tkProfe);
+check('profesor NO ve el legajo de los demás profesores', r.status === 403, `status ${r.status}`);
+
+// Administración le asigna el taller: ahora es su curso
+r = await call('PUT', `/talleres/${taller.id}`, { profesor_id: usrProfe.profesor.id });
+check('asignarle un taller al profesor', r.status === 200, `status ${r.status} ${r.json.message || ''}`);
+r = await call('GET', '/mis-cursos', undefined, tkProfe);
+const miCurso = r.json.data?.cursos?.[0];
+check('Mis cursos muestra el taller asignado con sus alumnos', r.status === 200 && r.json.data.cursos.length === 1 && miCurso.id === taller.id && miCurso.alumnos.length === 1 && miCurso.alumnos[0].id === alumnoA.id,
+  `cursos=${r.json.data?.cursos?.length} alumnos=${miCurso?.alumnos?.length}`);
+check('Mis cursos resume la última clase y la asistencia', miCurso?.ultimaClase?.fecha === hoyAR && miCurso?.ultimaClase?.presentes === 1 && miCurso?.alumnos?.[0]?.asistencia?.porcentaje === 100,
+  JSON.stringify(miCurso?.ultimaClase));
+r = await call('GET', '/talleres', undefined, tkProfe);
+check('profesor ve solo su taller', r.status === 200 && r.json.data.length === 1 && r.json.data[0].id === taller.id, `ve ${r.json.data?.length}`);
+r = await call('GET', '/alumnos', undefined, tkProfe);
+check('profesor ve solo a sus alumnos', r.status === 200 && r.json.data.length === 1 && r.json.data[0].id === alumnoA.id, `ve ${JSON.stringify(r.json.data?.map(a => a.id))}`);
+r = await call('GET', `/alumnos/${alumnoA.id}`, undefined, tkProfe);
+check('profesor abre la ficha de su alumno, sin cuotas ni becas', r.status === 200 && r.json.data.inscripciones.length === 1 && !('cuotas' in r.json.data.inscripciones[0]) && !('becas' in r.json.data.inscripciones[0]), `status ${r.status}`);
+r = await call('GET', `/alumnos/${alumnoC.id}`, undefined, tkProfe);
+check('profesor sigue sin ver a un alumno de otro curso (404)', r.status === 404, `status ${r.status}`);
+r = await call('POST', '/asistencias', { taller_id: taller.id, fecha: hoyAR, asistencias: [{ alumno_id: alumnoA.id, presente: true }] }, tkProfe);
+check('profesor pasa lista en su curso', r.status === 200, `status ${r.status}`);
+r = await call('GET', `/asistencias/alumno/${alumnoA.id}`, undefined, tkProfe);
+check('profesor ve el historial de su alumno', r.status === 200 && r.json.data.length >= 1, `status ${r.status}`);
+r = await call('POST', '/alumnos', { nombre: 'No', apellido: 'Permitido', dni: '4' + uniq, fecha_nacimiento: '2015-01-01' }, tkProfe);
+check('profesor NO puede crear alumnos', r.status === 403, `status ${r.status}`);
+r = await call('GET', '/mis-cursos');
+check('Mis cursos es solo para el rol profesor', r.status === 403, `status ${r.status}`);
+
+// Si la persona ya estaba cargada en Profesores con ese email, el usuario toma esa ficha
+const emailFicha = `ficha${uniq}@test.com`;
+r = await call('POST', '/profesores', { nombre: 'Ya', apellido: 'Cargado', dni: '6' + uniq, email: emailFicha });
+const fichaPrevia = r.json.data;
+r = await call('POST', '/usuarios', { nombre: 'Otro Nombre', email: emailFicha, password: 'secreto1', rol_id: rolProfe.id });
+const usrFicha = r.json.data;
+check('un usuario profesor con el email de una ficha existente toma esa ficha', r.status === 201 && usrFicha?.profesor?.id === fichaPrevia?.id && r.json.perfilProfesor?.origen === 'asociada',
+  `status ${r.status} profesor=${usrFicha?.profesor?.id} ficha=${fichaPrevia?.id} origen=${r.json.perfilProfesor?.origen}`);
+r = await call('POST', '/usuarios', { nombre: 'Admin Probe', email: `adm${uniq}@test.com`, password: 'secreto1', rol_id: roles.find(x => x.nombre === 'admin').id });
+check('a un usuario que no es profesor no se le crea ficha', r.status === 201 && !r.json.data.profesor && !r.json.perfilProfesor, `profesor=${JSON.stringify(r.json.data?.profesor)}`);
+if (r.json.data?.id) await call('DELETE', `/usuarios/${r.json.data.id}`);
+if (usrFicha?.id) await call('DELETE', `/usuarios/${usrFicha.id}`);
+if (fichaPrevia?.id) await call('DELETE', `/profesores/${fichaPrevia.id}`);
+
 // Cambio de rol se refleja sin re-login
 await call('PUT', `/usuarios/${usrProfe.id}`, { rol_id: rolSuper.id });
 r = await call('GET', '/usuarios', undefined, tkProfe);
@@ -275,7 +342,7 @@ r = await call('GET', '/portal/resumen', undefined, tkSocio);
 check('el socio ve solo a su alumno', r.status === 200 && r.json.data.alumnos.length === 1 && r.json.data.alumnos[0].id === alumnoA.id, `alumnos=${JSON.stringify(r.json.data?.alumnos?.map(a => a.id))}`);
 const carnetToken = r.json.data?.alumnos?.[0]?.carnetToken;
 
-for (const ruta of ['/alumnos', '/profesores', '/talleres', '/cuotas', '/cuotas/deudores', '/becas', '/usuarios', '/dashboard/stats', '/metricas', '/auditoria', `/asistencias/taller/${taller.id}?fecha=${hoyAR}`, '/portal-admin/accesos']) {
+for (const ruta of ['/alumnos', '/profesores', '/talleres', '/mis-cursos', '/cuotas', '/cuotas/deudores', '/becas', '/usuarios', '/dashboard/stats', '/metricas', '/auditoria', `/asistencias/taller/${taller.id}?fecha=${hoyAR}`, '/portal-admin/accesos']) {
   r = await call('GET', ruta, undefined, tkSocio);
   check(`socio NO puede leer ${ruta.split('?')[0]}`, r.status === 403, `status ${r.status}`);
 }
@@ -335,6 +402,7 @@ await call('DELETE', `/talleres/${taller.id}`);
 await call('DELETE', `/alumnos/${alumnoA.id}`);
 await call('DELETE', `/alumnos/${alumnoC.id}`);
 await call('DELETE', `/profesores/${profe.id}`);
+if (usrProfe?.profesor?.id) await call('DELETE', `/profesores/${usrProfe.profesor.id}`);
 
 const fails = results.filter(x => !x.ok);
 console.log(`\n${results.length - fails.length}/${results.length} OK — ${fails.length} fallan`);

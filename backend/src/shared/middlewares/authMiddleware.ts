@@ -8,6 +8,8 @@ export interface UserPayload {
     id: number;
     email: string;
     rol: string;
+    /** Ficha de profesor vinculada (solo rol "profesor"). Define qué cursos y alumnos ve. */
+    profesorId?: number | null;
 }
 
 export interface AuthRequest extends Request {
@@ -44,7 +46,7 @@ export const authenticateToken = async (req: AuthRequest, res: Response, next: N
         // el rol o lo desactivan, aplica al instante y no cuando venza el token.
         const usuario = await prisma.usuario.findUnique({
             where: { id: decoded.id },
-            select: { id: true, email: true, activo: true, rol: { select: { nombre: true } } },
+            select: { id: true, email: true, activo: true, profesor_id: true, rol: { select: { nombre: true } } },
         });
 
         if (!usuario || !usuario.activo) {
@@ -52,7 +54,7 @@ export const authenticateToken = async (req: AuthRequest, res: Response, next: N
             return;
         }
 
-        req.user = { id: usuario.id, email: usuario.email, rol: usuario.rol.nombre };
+        req.user = { id: usuario.id, email: usuario.email, rol: usuario.rol.nombre, profesorId: usuario.profesor_id };
         next();
     } catch (err) {
         logger.error({ err }, "Error verificando usuario autenticado");
@@ -76,8 +78,13 @@ export const ROLES_ADMIN = ["superadmin", "admin"];
 /**
  * Personal del club. El rol "socio" (portal) queda afuera: un socio solo puede usar
  * /api/portal, nunca los listados internos de alumnos, profesores, talleres o asistencia.
+ *
+ * Ojo: que un profesor pase este filtro no significa que vea todo. Los controladores
+ * le acotan los datos a sus propios cursos (ver shared/utils/alcanceProfesor.ts).
  */
 export const ROLES_STAFF = ["superadmin", "admin", "profesor"];
+
+export const ROL_PROFESOR = "profesor";
 
 /** Usuarios del portal del socio. */
 export const ROL_SOCIO = "socio";

@@ -6,6 +6,7 @@ import { parseId } from "../../shared/utils/parseId";
 import { handleError, HttpError } from "../../shared/utils/httpError";
 import { horaADate, parseFecha } from "../../shared/utils/fechas";
 import { queryBool, queryString } from "../../shared/utils/parseQuery";
+import { filtroTalleres } from "../../shared/utils/alcanceProfesor";
 
 const ERRORES = { notFound: "Taller no encontrado." };
 
@@ -38,7 +39,8 @@ export const getTalleres = async (req: AuthRequest, res: Response): Promise<void
         const search = queryString(req.query.search);
         const activo = queryBool(req.query.activo);
 
-        const where: any = {};
+        // Un profesor solo ve los talleres que dicta
+        const where: any = { ...filtroTalleres(req) };
         if (activo !== undefined) where.activo = activo;
         if (search) where.nombre = { contains: search, mode: "insensitive" };
 
@@ -61,8 +63,8 @@ export const getTalleres = async (req: AuthRequest, res: Response): Promise<void
 export const getTallerById = async (req: AuthRequest, res: Response): Promise<void> => {
     try {
         const id = parseId(req.params.id);
-        const taller = await prisma.taller.findUnique({
-            where: { id },
+        const taller = await prisma.taller.findFirst({
+            where: { id, ...filtroTalleres(req) },
             include: {
                 profesor: true,
                 tallerDias: DIAS_VIGENTES,

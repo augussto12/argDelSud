@@ -2,7 +2,7 @@ import { Shield, Plus, Pencil, UserX, RotateCcw, Search } from 'lucide-react';
 import Spinner from '../../shared/components/Spinner';
 import TableLoader from '../../shared/components/TableLoader';
 import TablePagination from '../../shared/components/TablePagination';
-import { useUsuarios } from './hooks/useUsuarios';
+import { useUsuarios, type Usuario } from './hooks/useUsuarios';
 import UsuarioFormModal from './components/UsuarioFormModal';
 import { useAuthStore } from '../../shared/hooks/useAuthStore';
 import { fmtFechaDeTimestamp, capitalizar } from '../../shared/utils/format';
@@ -18,6 +18,13 @@ const rolBadge = (rol: string) => {
       {capitalizar(rol)}
     </span>
   );
+};
+
+/** Para un usuario con rol profesor: cuántos cursos dicta. */
+const cursosDe = (usr: Usuario) => {
+  if (usr.rol.nombre !== 'profesor' || !usr.profesor) return '';
+  const n = usr.profesor._count.talleres;
+  return n === 0 ? 'Sin cursos' : n === 1 ? '1 curso' : `${n} cursos`;
 };
 
 export default function UsuariosPage() {
@@ -87,6 +94,7 @@ export default function UsuariosPage() {
                 }`}>
                   {usr.activo ? 'Activo' : 'Inactivo'}
                 </span>
+                {cursosDe(usr) && <span className="text-xs text-muted">{cursosDe(usr)}</span>}
               </div>
             </div>
           ))
@@ -122,7 +130,10 @@ export default function UsuariosPage() {
                   <tr key={usr.id} className="border-b border-card hover-row transition-colors">
                     <td className="px-4 py-3 font-medium text-heading">{usr.nombre}{usr.id === yo?.id && <span className="ml-1.5 text-xs font-medium text-muted">(vos)</span>}</td>
                     <td className="px-4 py-3 text-body">{usr.email}</td>
-                    <td className="px-4 py-3 text-center">{rolBadge(usr.rol.nombre)}</td>
+                    <td className="px-4 py-3 text-center">
+                      {rolBadge(usr.rol.nombre)}
+                      {cursosDe(usr) && <p className="text-[11px] text-muted mt-1">{cursosDe(usr)}</p>}
+                    </td>
                     <td className="px-4 py-3 text-center">
                       <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold ${
                         usr.activo ? 'bg-success-100 text-success-700' : 'chip'
@@ -175,7 +186,7 @@ export default function UsuariosPage() {
           esUnoMismo={u.editing?.id === yo?.id}
           form={u.form}
           setForm={u.setForm}
-          roles={u.roles}
+          roles={u.roles} fichas={u.fichas}
           showPassword={u.showPassword}
           setShowPassword={u.setShowPassword}
           fieldErrors={u.fieldErrors}

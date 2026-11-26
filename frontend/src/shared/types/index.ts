@@ -24,12 +24,15 @@ export interface Profesor {
   id: number;
   nombre: string;
   apellido: string;
-  dni: string;
+  /** Vacío si la ficha se creó sola al darle el rol profesor a un usuario */
+  dni?: string | null;
   especialidad?: string;
   telefono?: string;
   email?: string;
   activo: boolean;
   talleres?: Taller[];
+  /** Su usuario del sistema (rol profesor), si tiene */
+  usuario?: { id: number; email: string; activo: boolean } | null;
 }
 
 export interface Taller {

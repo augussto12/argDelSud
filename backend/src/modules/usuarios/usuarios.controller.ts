@@ -7,6 +7,8 @@ import { parseId } from "../../shared/utils/parseId";
 import { handleError, HttpError } from "../../shared/utils/httpError";
 import { queryBool, queryString } from "../../shared/utils/parseQuery";
 import { config } from "../../shared/config/app.config";
+import { ROL_PROFESOR } from "../../shared/middlewares/authMiddleware";
+import { asegurarPerfilDeProfesor, ResultadoPerfil } from "./perfilProfesor";
 
 const ERRORES = {
     notFound: "Usuario no encontrado.",
@@ -21,6 +23,13 @@ const SELECT_USUARIO = {
     activo: true,
     creado_at: true,
     rol: { select: { id: true, nombre: true } },
+    // Solo los usuarios con rol profesor: su ficha y cuántos talleres activos dicta
+    profesor: {
+        select: {
+            id: true, nombre: true, apellido: true,
+            _count: { select: { talleres: { where: { activo: true } } } },
+        },
+    },
 } as const;
 
 async function verificarEmailLibre(email: string, exceptoId?: number): Promise<void> {
@@ -112,14 +121,23 @@ export const createUsuario = async (req: AuthRequest, res: Response): Promise<vo
 
         const hashedPassword = await bcrypt.hash(password, config.bcrypt.saltRounds);
 
-        const usuario = await prisma.usuario.create({
+        const creado = await prisma.usuario.create({
             data: { nombre, email, password: hashedPassword, rol_id },
-            select: SELECT_USUARIO,
+            select: { id: true, rol: { select: { nombre: true } } },
         });
 
-        await auditLog({ req, accion: 'crear', entidad: 'usuario', entidad_id: usuario.id, detalle: { nombre, email, rol: usuario.rol.nombre } });
+        // Un usuario con rol profesor ES un profesor: se le asocia o se le crea la ficha
+        let perfilProfesor: ResultadoPerfil | undefined;
+        if (creado.rol.nombre === ROL_PROFESOR) perfilProfesor = await asegurarPerfilDeProfesor(creado.id);
 
-        res.status(201).json({ ok: true, data: usuario });
+        const usuario = await prisma.usuario.findUniqueOrThrow({ where: { id: creado.id }, select: SELECT_USUARIO });
+
+        await auditLog({
+            req, accion: 'crear', entidad: 'usuario', entidad_id: usuario.id,
+            detalle: { nombre, email, rol: usuario.rol.nombre, ...(perfilProfesor ? { ficha_profesor: perfilProfesor.origen } : {}) },
+        });
+
+        res.status(201).json({ ok: true, data: usuario, perfilProfesor });
     } catch (err) {
         handleError(res, err, "Error creando usuario", ERRORES);
     }
@@ -151,16 +169,29 @@ export const updateUsuario = async (req: AuthRequest, res: Response): Promise<vo
             data.password = await bcrypt.hash(data.password, config.bcrypt.saltRounds);
         }
 
-        const usuario = await prisma.usuario.update({ where: { id }, data, select: SELECT_USUARIO });
+        const actualizado = await prisma.usuario.update({ where: { id }, data, select: { id: true, rol: { select: { nombre: true } } } });
+
+        // Si quedó con rol profesor y todavía no tenía ficha, se le asocia o se le crea
+        let perfilProfesor: ResultadoPerfil | undefined;
+        if (actualizado.rol.nombre === ROL_PROFESOR) {
+            const perfil = await asegurarPerfilDeProfesor(id);
+            if (perfil.origen !== "existente") perfilProfesor = perfil;
+        }
+
+        const usuario = await prisma.usuario.findUniqueOrThrow({ where: { id }, select: SELECT_USUARIO });
 
         const accion = data.activo === true && !actual.activo ? 'reactivar' : seDesactiva ? 'desactivar' : 'editar';
         await auditLog({
             req, accion, entidad: 'usuario', entidad_id: id,
             // Nunca se guarda la contraseña en la auditoría, solo que cambió
-            detalle: { nombre: usuario.nombre, email: usuario.email, rol: usuario.rol.nombre, ...(cambioPassword ? { cambio_password: true } : {}) },
+            detalle: {
+                nombre: usuario.nombre, email: usuario.email, rol: usuario.rol.nombre,
+                ...(cambioPassword ? { cambio_password: true } : {}),
+                ...(perfilProfesor ? { ficha_profesor: perfilProfesor.origen } : {}),
+            },
         });
 
-        res.json({ ok: true, data: usuario });
+        res.json({ ok: true, data: usuario, perfilProfesor });
     } catch (err) {
         handleError(res, err, "Error actualizando usuario", ERRORES);
     }

@@ -108,7 +108,7 @@ Gestionar la información de todos los alumnos inscriptos en el club: datos pers
 ### Funcionalidades clave
 - **Buscador**: Filtrá por nombre, apellido o DNI escribiendo en el campo de búsqueda.
 - **Filtro de estado**: Pestañas "Activos" e "Inactivos".
-- **Profesores**: un usuario con rol profesor puede consultar la lista y el historial, pero no crear, editar ni desactivar.
+- **Profesores**: un usuario con rol profesor ve esta pantalla como **"Mis alumnos"**, solo con los alumnos inscriptos en sus cursos. Puede consultar el historial, pero no crear, editar ni desactivar.
 
 ---
 
@@ -200,7 +200,7 @@ Registrar la asistencia diaria de los alumnos a cada taller. Es el módulo que u
 Desde la sección **Alumnos**, con el ícono de planilla (📋) de cada alumno. Ver "Alumnos → Cómo ver el historial de asistencia".
 
 ### Funcionalidades clave
-- **Acceso para profesores**: los usuarios con rol profesor entran directo a esta pantalla y pueden pasar lista desde el celular. Hoy ven todos los talleres activos (todavía no se limita a "sus" talleres).
+- **Acceso para profesores**: los usuarios con rol profesor pasan lista desde el celular y solo de sus cursos. Llegan desde **Mis cursos** con el curso ya elegido (ver "Usuarios → Qué ve un profesor").
 - **Asistencia retroactiva**: podés cambiar la fecha para cargar o corregir días anteriores. No se pueden cargar fechas futuras.
 - **Aviso de día**: si la fecha elegida no coincide con los días en que se dicta el taller, aparece un aviso antes de guardar.
 - **Sin marcar**: los alumnos que queden sin marcar se guardan como ausentes (el sistema lo avisa antes).
@@ -327,7 +327,25 @@ Administrar las cuentas de acceso al sistema. Solo el **Superadmin** puede acced
 |-----|-----------------|
 | **Superadmin** | Todo: crear usuarios, gestionar talleres, ver auditoría, etc. |
 | **Admin** | Gestionar alumnos, profesores, talleres, cuotas, becas. No puede crear usuarios. |
-| **Profesor** | Solo puede tomar asistencia de sus talleres asignados. |
+| **Profesor** | Ve sus cursos y sus alumnos, y pasa lista. No ve tesorería, becas ni los datos de otros cursos. |
+
+### Qué ve un profesor
+
+Un usuario con rol **Profesor** *es* el profesor: no hay que vincularlo a nada.
+
+- Al crearlo, el sistema le arma su ficha en **Profesores**. Si esa persona ya estaba cargada ahí con el **mismo email**,
+  el usuario toma esa ficha y entra directamente con los cursos que ya tenía asignados.
+- Si es nuevo, aparece en Profesores sin DNI ("Sin cargar"): se completa después, y los cursos se le asignan desde **Talleres**.
+
+Al ingresar, el profesor tiene tres secciones:
+
+| Sección | Qué muestra |
+|---------|-------------|
+| **Mis cursos** | Sus talleres con días y horarios, cuántos inscriptos tiene, el promedio de asistencia y la última clase. Resalta la clase de hoy y avisa si quedó alguna clase de la última semana sin pasar lista. Tocando "Ver alumnos" aparece cada alumno con su edad, su tutor, su porcentaje de asistencia y un botón para llamar; si faltó a las últimas clases, lo marca. |
+| **Mis alumnos** | Los alumnos inscriptos en sus cursos, con su historial de asistencia. |
+| **Pasar lista** | La lista de un curso suyo para el día elegido. |
+
+Si a un usuario le cambian el rol, su ficha de profesor no se toca: sigue figurando como profesor de sus talleres.
 
 ### Cómo crear un usuario
 
@@ -479,7 +497,7 @@ Estas notificaciones desaparecen solas después de unos segundos.
 > Las sesiones duran 4 horas por seguridad. Volvé a iniciar sesión normalmente.
 
 **❓ No tengo acceso a un módulo**
-> Depende de tu rol. Los profesores solo pueden ver Asistencia. Si necesitás más acceso, pedile al administrador que te suba el rol.
+> Depende de tu rol. Los profesores ven Mis cursos, Mis alumnos y Pasar lista. Si necesitás más acceso, pedile al administrador que te suba el rol.
 
 ### Alumnos / Profesores
 

@@ -31,6 +31,8 @@ export const getProfesores = async (req: AuthRequest, res: Response): Promise<vo
             orderBy: [{ apellido: "asc" }, { nombre: "asc" }],
             include: {
                 talleres: { where: { activo: true }, select: { id: true, nombre: true } },
+                // Su usuario del sistema, si tiene (rol profesor)
+                usuario: { select: { id: true, email: true, activo: true } },
             },
         });
 

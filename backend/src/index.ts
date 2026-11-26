@@ -25,6 +25,8 @@ import auditoriaRoutes from "./modules/auditoria/auditoria.routes";
 import metricasRoutes from "./modules/metricas/metricas.routes";
 import portalRoutes from "./modules/portal/portal.routes";
 import portalAdminRoutes from "./modules/portal/portalAdmin.routes";
+import misCursosRoutes from "./modules/misCursos/misCursos.routes";
+import { completarPerfilesDeProfesores } from "./modules/usuarios/perfilProfesor";
 
 const app = express();
 
@@ -74,6 +76,7 @@ app.use("/api/auditoria", auditoriaRoutes);
 app.use("/api/metricas", metricasRoutes);
 app.use("/api/portal", portalRoutes);            // lo que ve el socio
 app.use("/api/portal-admin", portalAdminRoutes); // accesos y novedades (administración)
+app.use("/api/mis-cursos", misCursosRoutes);       // lo que ve un profesor
 
 // 7. Rutas inexistentes y manejo global de errores
 app.use("/api", notFoundHandler);
@@ -96,9 +99,10 @@ process.on("SIGINT", async () => {
 
 // 9. Servidor listo (previa verificación del esquema)
 /**
- * El backend necesita las columnas de baja lógica (database/06_baja_logica.sql).
+ * El backend necesita las columnas de baja lógica (database/06_baja_logica.sql) y la
+ * ficha de profesor de los usuarios (database/08_profesor_usuario.sql).
  * Si faltan, es preferible no arrancar y decirlo claro en el log, antes que levantar
- * y que Tesorería, Dashboard y Métricas fallen con un error genérico.
+ * y que todo falle con un error genérico (sin usuarios.profesor_id no anda ni el login).
  */
 async function verificarEsquema(): Promise<void> {
     const prisma = (await import("./prismaClient")).default;
@@ -109,22 +113,38 @@ async function verificarEsquema(): Promise<void> {
             FROM information_schema.columns
             WHERE table_schema = 'argentinos_del_sud'
               AND ((table_name = 'pagos' AND column_name = 'anulado')
-                OR (table_name = 'taller_dias' AND column_name = 'activo'))`;
+                OR (table_name = 'taller_dias' AND column_name = 'activo')
+                OR (table_name = 'usuarios' AND column_name = 'profesor_id'))`;
     } catch (err) {
         // Base caída o sin permisos de lectura del catálogo: no se bloquea el arranque por esto
         logger.warn({ err }, "No se pudo verificar el esquema de la base");
         return;
     }
 
-    if (presentes.length < 2) {
-        const mensaje = "Falta actualizar la base de datos: ejecutá database/06_baja_logica.sql (agrega pagos.anulado y taller_dias.activo) y volvé a iniciar el backend.";
+    const hay = (tabla: string) => presentes.some((c) => c.table_name === tabla);
+    const faltan = [
+        ...(hay("pagos") && hay("taller_dias") ? [] : ["database/06_baja_logica.sql"]),
+        ...(hay("usuarios") ? [] : ["database/08_profesor_usuario.sql"]),
+    ];
+
+    if (faltan.length > 0) {
+        const mensaje = `Falta actualizar la base de datos: ejecutá ${faltan.join(" y ")} y volvé a iniciar el backend.`;
         logger.fatal(mensaje);
         console.error(`\n❌ ${mensaje}\n`);
         process.exit(1);
     }
 }
 
-verificarEsquema().then(() => {
+/** Usuarios con rol profesor creados antes de que tuvieran ficha propia: se les completa al arrancar. */
+async function completarDatos(): Promise<void> {
+    try {
+        await completarPerfilesDeProfesores();
+    } catch (err) {
+        logger.warn({ err }, "No se pudieron completar las fichas de los usuarios con rol profesor");
+    }
+}
+
+verificarEsquema().then(completarDatos).then(() => {
     app.listen(config.port, "0.0.0.0", () => {
         logger.info({ port: config.port, env: config.nodeEnv }, "🚀 argDelSud API lista");
     });

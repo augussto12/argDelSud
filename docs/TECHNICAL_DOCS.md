@@ -508,9 +508,11 @@ Permisos por rol (además de lo que oculta el frontend, lo exige la API):
 
 | Recurso | superadmin | admin | profesor |
 |---------|:---:|:---:|:---:|
-| Alumnos, profesores, talleres — lectura | ✔ | ✔ | ✔ |
+| Alumnos y talleres — lectura | ✔ | ✔ | solo los suyos |
+| Profesores — lectura | ✔ | ✔ | — |
 | Alumnos, profesores, talleres — alta/edición/baja, inscripciones | ✔ | ✔ | — |
-| Asistencia (pasar lista, historial) | ✔ | ✔ | ✔ |
+| Asistencia (pasar lista, historial) | ✔ | ✔ | solo sus talleres |
+| Mis cursos (`/api/mis-cursos`) | — | — | ✔ |
 | Cuotas, pagos, deudores, becas, dashboard, métricas | ✔ | ✔ | — |
 | Usuarios y auditoría | ✔ | — | — |
 
@@ -572,8 +574,8 @@ Módulo aparte (`backend/src/modules/portal`, `frontend/src/modules/portal` y `p
 | `/api/portal-admin/accesos` · `/novedades` | admin, superadmin | Alta y edición de accesos y novedades (sin DELETE) |
 
 Reglas de seguridad:
-- Un socio **solo** puede usar `/api/portal`. Alumnos, profesores, talleres y asistencia exigen `ROLES_STAFF`;
-  cuotas, becas, dashboard y métricas exigen `ROLES_ADMIN`.
+- Un socio **solo** puede usar `/api/portal`. Alumnos, talleres y asistencia exigen `ROLES_STAFF`;
+  profesores, cuotas, becas, dashboard y métricas exigen `ROLES_ADMIN`.
 - Si un socio pide un alumno que no tiene vinculado, la respuesta es 404 (no confirma que exista).
 - El token del carnet es `<id>.<firma HMAC>` con el secreto del servidor: no se puede fabricar el de otro socio.
   La verificación pública devuelve solo nombre, los últimos 3 dígitos del DNI y si está activo y al día.
@@ -581,7 +583,33 @@ Reglas de seguridad:
 
 Pendiente a propósito: pagos online (requiere la cuenta de Mercado Pago del club), auto-registro y recuperación de contraseña.
 
-### 6.4.4 Fechas y zona horaria
+### 6.4.4 Vista del profesor
+
+**Un usuario con rol `profesor` es el profesor.** No existe un paso de "vincular": `usuarios.profesor_id`
+(`database/08_profesor_usuario.sql`) apunta a su ficha en `profesores`, y esa columna la completa el backend
+(`modules/usuarios/perfilProfesor.ts`) cada vez que un usuario queda con ese rol:
+
+1. si ya tiene ficha, se conserva;
+2. si en `profesores` hay una ficha con su mismo email y sin usuario, es la misma persona: toma esa ficha (y sus talleres);
+3. si no, se crea una ficha con su nombre y sin DNI (por eso `profesores.dni` pasó a ser opcional).
+
+Al arrancar, el backend completa la ficha de los usuarios profesor que no la tengan.
+
+El alcance se aplica en el servidor, no solo en el menú (`shared/utils/alcanceProfesor.ts`):
+
+| Pedido de un profesor | Resultado |
+|-----------------------|-----------|
+| `GET /api/talleres`, `GET /api/alumnos` | Solo sus talleres / los alumnos inscriptos en ellos |
+| Taller, lista o alumno que no es suyo | 404 (no confirma que exista) |
+| `GET /api/alumnos/:id` de un alumno suyo | Sin cuotas ni becas |
+| `POST /api/asistencias` | Solo en sus talleres |
+| `/api/profesores`, tesorería, becas, métricas, usuarios | 403 |
+| `GET /api/mis-cursos` | Sus cursos con horarios, alumnos, resumen de asistencia (5 semanas) y clases de la última semana sin lista |
+
+Pensado para lo que viene: si más adelante un usuario puede tener más de un rol, la ficha ya queda
+asociada al usuario y no al rol, así que alternar entre "vista de profesor" y otra no requiere cambiar los datos.
+
+### 6.4.5 Fechas y zona horaria
 
 Las columnas `DATE` y `TIME` se guardan y leen siempre en UTC (`shared/utils/fechas.ts`), así no dependen de la zona
 del servidor. "Hoy" y "el mes actual" se calculan en hora de Argentina. En el frontend las fechas se formatean con

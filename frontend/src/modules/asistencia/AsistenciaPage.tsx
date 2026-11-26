@@ -1,12 +1,14 @@
 import { useEffect, useState, useCallback } from 'react';
+import { useSearchParams, Link } from 'react-router-dom';
 import api from '../../shared/api/client';
 import type { Taller, ApiResponse } from '../../shared/types';
-import { Check, X as XIcon, Loader2, ClipboardCheck, ChevronDown, Info, CheckCircle2 } from 'lucide-react';
+import { Check, X as XIcon, Loader2, ClipboardCheck, ChevronDown, Info, CheckCircle2, ArrowLeft } from 'lucide-react';
 import { useToastStore } from '../../shared/hooks/useToastStore';
 import { showConfirm } from '../../shared/hooks/useConfirmStore';
 import SpinnerIcon from '../../shared/components/SpinnerIcon';
 import { getErrorMessage } from '../../shared/utils/apiError';
 import { hoyISO, diaDeLaSemana, fmtFecha } from '../../shared/utils/format';
+import { useEsProfesor } from '../../shared/hooks/useAuthStore';
 
 interface AsistenciaEntry {
   alumno: { id: number; nombre: string; apellido: string; dni: string };
@@ -14,10 +16,15 @@ interface AsistenciaEntry {
 }
 
 export default function AsistenciaPage() {
+  const esProfesor = useEsProfesor();
+  // Desde "Mis cursos" se llega con el curso (y a veces la fecha) ya elegidos: /asistencia?taller=3&fecha=2026-11-26
+  const [params] = useSearchParams();
+  const fechaPedida = params.get('fecha') ?? '';
   const [talleres, setTalleres] = useState<Taller[]>([]);
-  const [selectedTaller, setSelectedTaller] = useState<number | null>(null);
+  const [talleresCargados, setTalleresCargados] = useState(false);
+  const [selectedTaller, setSelectedTaller] = useState<number | null>(() => Number(params.get('taller')) || null);
   // Fecha LOCAL del dispositivo: con toISOString() (UTC), después de las 21:00 quedaba el día siguiente
-  const [fecha, setFecha] = useState(hoyISO());
+  const [fecha, setFecha] = useState(() => (/^\d{4}-\d{2}-\d{2}$/.test(fechaPedida) && fechaPedida <= hoyISO() ? fechaPedida : hoyISO()));
   const [lista, setLista] = useState<AsistenciaEntry[]>([]);
   const [yaRegistrada, setYaRegistrada] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -27,8 +34,14 @@ export default function AsistenciaPage() {
 
   useEffect(() => {
     api.get<ApiResponse<Taller[]>>('/talleres', { params: { activo: 'true' } })
-      .then(res => setTalleres(res.data?.data ?? []))
-      .catch(err => useToastStore.getState().error(getErrorMessage(err, 'No se pudieron cargar los talleres')));
+      .then(res => {
+        const lista = res.data?.data ?? [];
+        setTalleres(lista);
+        // Si vino un taller que no existe (o no es suyo) se descarta; con un solo curso, queda elegido
+        setSelectedTaller(prev => (prev && lista.some(t => t.id === prev) ? prev : lista.length === 1 ? lista[0].id : null));
+      })
+      .catch(err => useToastStore.getState().error(getErrorMessage(err, 'No se pudieron cargar los talleres')))
+      .finally(() => setTalleresCargados(true));
   }, []);
 
   const loadLista = useCallback(async () => {
@@ -96,7 +109,8 @@ export default function AsistenciaPage() {
       setLista(prev => prev.map(item => ({ ...item, presente: item.presente === true })));
       setYaRegistrada(true);
       setDirty(false);
-      useToastStore.getState().success('Asistencia guardada', `${presentes} presentes · ${lista.length - presentes} ausentes`);
+      const faltaron = lista.length - presentes;
+      useToastStore.getState().success('Asistencia guardada', `${presentes} ${presentes === 1 ? 'presente' : 'presentes'} · ${faltaron} ${faltaron === 1 ? 'ausente' : 'ausentes'}`);
     } catch (err) {
       useToastStore.getState().error('No se pudo guardar la asistencia', getErrorMessage(err));
     } finally { setSaving(false); }
@@ -111,8 +125,13 @@ export default function AsistenciaPage() {
   return (
     <div className="animate-slideUp space-y-5">
       <div>
+        {esProfesor && (
+          <Link to="/mis-cursos" className="inline-flex items-center gap-1.5 text-sm font-semibold text-accent-500 hover:text-accent-600 dark:text-accent-300 mb-2">
+            <ArrowLeft size={15} /> Mis cursos
+          </Link>
+        )}
         <h1 className="text-2xl font-bold text-heading">Pasar Lista</h1>
-        <p className="text-sm text-muted mt-0.5">Control de asistencia por taller</p>
+        <p className="text-sm text-muted mt-0.5">{esProfesor ? 'Asistencia de tus cursos' : 'Control de asistencia por taller'}</p>
       </div>
 
       {/* Filters */}
@@ -121,7 +140,7 @@ export default function AsistenciaPage() {
           <select value={selectedTaller ?? ''} aria-label="Taller"
             onChange={(e) => { const v = Number(e.target.value) || null; cambiarCon(() => setSelectedTaller(v)); }}
             className="w-full appearance-none px-3.5 py-3 pr-10 rounded-xl border bg-input border-input text-sm text-heading cursor-pointer transition-colors min-h-[48px]">
-            <option value="">Seleccionar taller...</option>
+            <option value="">{esProfesor ? 'Elegí un curso...' : 'Seleccionar taller...'}</option>
             {talleres.map(t => <option key={t.id} value={t.id}>{t.nombre}</option>)}
           </select>
           <ChevronDown size={14} className="absolute right-3.5 top-1/2 -translate-y-1/2 text-secondary-400 pointer-events-none" />
@@ -134,8 +153,17 @@ export default function AsistenciaPage() {
       {!selectedTaller && (
         <div className="bg-card border border-card rounded-xl flex flex-col items-center justify-center py-16 text-muted text-center px-4">
           <ClipboardCheck size={36} className="mb-3 text-secondary-300" />
-          <p className="font-medium text-body">Elegí un taller para pasar lista</p>
-          <p className="text-sm mt-1">Tocá cada alumno para marcarlo presente o ausente.</p>
+          {esProfesor && talleresCargados && talleres.length === 0 ? (
+            <>
+              <p className="font-medium text-body">Todavía no tenés cursos asignados</p>
+              <p className="text-sm mt-1">La administración te los asigna desde Talleres.</p>
+            </>
+          ) : (
+            <>
+              <p className="font-medium text-body">Elegí {esProfesor ? 'un curso' : 'un taller'} para pasar lista</p>
+              <p className="text-sm mt-1">Tocá cada alumno para marcarlo presente o ausente.</p>
+            </>
+          )}
         </div>
       )}
 
@@ -200,7 +228,7 @@ export default function AsistenciaPage() {
             <div className="flex flex-col items-center justify-center py-16 text-muted text-center px-4">
               <ClipboardCheck size={36} className="mb-2 text-secondary-300" />
               <p>Este taller todavía no tiene alumnos inscriptos</p>
-              <p className="text-xs mt-1">Se inscriben desde la sección Talleres.</p>
+              <p className="text-xs mt-1">{esProfesor ? 'Las inscripciones las carga la administración.' : 'Se inscriben desde la sección Talleres.'}</p>
             </div>
           ) : (
             <div className="divide-card">

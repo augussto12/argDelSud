@@ -12,6 +12,18 @@ export interface Usuario {
   activo: boolean;
   creado_at: string;
   rol: { id: number; nombre: string };
+  /** Solo rol profesor: su ficha y cuántos cursos activos dicta */
+  profesor?: { id: number; nombre: string; apellido: string; _count: { talleres: number } } | null;
+}
+
+/** Ficha de la pantalla Profesores (para avisar si el usuario nuevo ya está cargado ahí). */
+export interface FichaProfesor {
+  id: number;
+  nombre: string;
+  apellido: string;
+  email?: string | null;
+  talleres?: { id: number }[];
+  usuario?: { id: number } | null;
 }
 
 export interface Rol {
@@ -24,6 +36,7 @@ const EMPTY_FORM = { nombre: '', email: '', password: '', rol_id: '' };
 export function useUsuarios() {
   const [usuarios, setUsuarios] = useState<Usuario[]>([]);
   const [roles, setRoles] = useState<Rol[]>([]);
+  const [fichas, setFichas] = useState<FichaProfesor[]>([]);
   const [search, setSearch] = useState('');
   const [showModal, setShowModal] = useState(false);
   const [editing, setEditing] = useState<Usuario | null>(null);
@@ -53,6 +66,20 @@ export function useUsuarios() {
 
   useEffect(() => { setPage(1); fetchUsuarios(); }, [fetchUsuarios]);
   useEffect(() => { api.get('/usuarios/roles').then(r => setRoles(r.data.data || [])).catch(() => {}); }, []);
+
+  const fetchFichas = useCallback(() => {
+    api.get('/profesores').then(r => setFichas(r.data.data || [])).catch(() => {});
+  }, []);
+  useEffect(() => { fetchFichas(); }, [fetchFichas]);
+
+  /** Un usuario con rol profesor queda con su ficha: se avisa cuál es y con cuántos cursos entra. */
+  const avisarPerfil = (titulo: string, perfil?: { origen: string; nombre: string; talleres: number }, porDefecto?: string) => {
+    const detalle = !perfil ? porDefecto
+      : perfil.origen === 'creada' ? 'Ya figura en Profesores: asignale sus cursos desde Talleres.'
+      : perfil.talleres > 0 ? `Es ${perfil.nombre}: entra con ${perfil.talleres === 1 ? '1 curso ya asignado' : `${perfil.talleres} cursos ya asignados`}.`
+      : `Es ${perfil.nombre}. Todavía no tiene cursos: asignáselos desde Talleres.`;
+    useToastStore.getState().success(titulo, detalle);
+  };
 
   const paginatedUsuarios = usuarios.slice((page - 1) * pageSize, page * pageSize);
 
@@ -92,17 +119,18 @@ export function useUsuarios() {
       if (editing) {
         const payload: Record<string, string | number> = { nombre: form.nombre.trim(), email: form.email.trim(), rol_id: parseInt(form.rol_id) };
         if (form.password) payload.password = form.password;
-        await api.put(`/usuarios/${editing.id}`, payload);
-        useToastStore.getState().success('Usuario actualizado');
+        const { data } = await api.put(`/usuarios/${editing.id}`, payload);
+        avisarPerfil('Usuario actualizado', data.perfilProfesor);
       } else {
-        await api.post('/usuarios', {
+        const { data } = await api.post('/usuarios', {
           nombre: form.nombre.trim(), email: form.email.trim(),
           password: form.password, rol_id: parseInt(form.rol_id),
         });
-        useToastStore.getState().success('Usuario creado', 'Ya puede ingresar con su email y contraseña.');
+        avisarPerfil('Usuario creado', data.perfilProfesor, 'Ya puede ingresar con su email y contraseña.');
       }
       setShowModal(false);
       fetchUsuarios();
+      fetchFichas();
     } catch (err) {
       const porCampo = getFieldErrors(err);
       const status = (err as { response?: { status?: number } }).response?.status;
@@ -135,7 +163,7 @@ export function useUsuarios() {
   };
 
   return {
-    usuarios, paginatedUsuarios, roles,
+    usuarios, paginatedUsuarios, roles, fichas,
     search, setSearch,
     showModal, setShowModal,
     editing, form, setForm,

@@ -1,6 +1,6 @@
 import Modal from '../../../shared/components/Modal';
 import { ChevronDown, Eye, EyeOff } from 'lucide-react';
-import type { Usuario, Rol } from '../hooks/useUsuarios';
+import type { Usuario, Rol, FichaProfesor } from '../hooks/useUsuarios';
 
 interface Props {
   editing: Usuario | null;
@@ -9,6 +9,8 @@ interface Props {
   form: { nombre: string; email: string; password: string; rol_id: string };
   setForm: (f: { nombre: string; email: string; password: string; rol_id: string }) => void;
   roles: Rol[];
+  /** Fichas de Profesores: para avisar si el usuario nuevo ya está cargado ahí */
+  fichas: FichaProfesor[];
   showPassword: boolean;
   setShowPassword: (v: boolean) => void;
   fieldErrors: Record<string, string>;
@@ -19,11 +21,23 @@ interface Props {
 }
 
 export default function UsuarioFormModal({
-  editing, esUnoMismo, form, setForm, roles,
+  editing, esUnoMismo, form, setForm, roles, fichas,
   showPassword, setShowPassword,
   fieldErrors, setFieldErrors, loading,
   onClose, onSubmit,
 }: Props) {
+  // Un usuario con rol profesor ES un profesor: se le explica con qué cursos va a entrar
+  const esRolProfesor = roles.find(r => String(r.id) === form.rol_id)?.nombre === 'profesor';
+  const email = form.email.trim().toLowerCase();
+  const yaCargado = email
+    ? fichas.find(f => f.email?.toLowerCase() === email && (!f.usuario || f.usuario.id === editing?.id))
+    : undefined;
+  const cursos = (n: number) => (n === 0 ? 'todavía sin cursos asignados' : n === 1 ? '1 curso asignado' : `${n} cursos asignados`);
+  const avisoProfesor = !esRolProfesor ? null
+    : editing?.profesor ? `Es ${editing.profesor.nombre} ${editing.profesor.apellido}, ${cursos(editing.profesor._count.talleres)}. Al entrar ve solo sus cursos y sus alumnos.`
+    : yaCargado ? `Ya está cargado en Profesores como ${yaCargado.nombre} ${yaCargado.apellido} (${cursos(yaCargado.talleres?.length ?? 0)}): va a entrar con sus cursos.`
+    : 'Va a aparecer en Profesores para que le asignes sus cursos desde Talleres. Al entrar ve solo sus cursos y sus alumnos.';
+
   return (
     <Modal open onClose={onClose} title={editing ? 'Editar Usuario' : 'Nuevo Usuario'} maxWidth="max-w-md">
       <form onSubmit={e => { e.preventDefault(); onSubmit(); }} noValidate>
@@ -70,8 +84,11 @@ export default function UsuarioFormModal({
           <p className="mt-1.5 text-xs text-muted">
             {esUnoMismo
               ? 'No podés cambiar tu propio rol.'
-              : 'Superadmin: todo + usuarios y auditoría · Admin: gestión y tesorería · Profesor: consulta y pasa lista.'}
+              : 'Superadmin: todo + usuarios y auditoría · Admin: gestión y tesorería · Profesor: sus cursos y pasar lista.'}
           </p>
+          {avisoProfesor && (
+            <p className="mt-2 text-xs rounded-lg bg-success-50 text-success-700 dark:bg-success-500/10 dark:text-success-300 px-3 py-2">{avisoProfesor}</p>
+          )}
         </div>
       </div>
       <div className="flex gap-3 mt-8">

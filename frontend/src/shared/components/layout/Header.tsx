@@ -6,6 +6,7 @@ import { Menu, Moon, Sun, ChevronRight } from 'lucide-react';
 
 const routeLabels: Record<string, string> = {
   '/': 'Dashboard',
+  '/mis-cursos': 'Mis cursos',
   '/alumnos': 'Alumnos',
   '/profesores': 'Profesores',
   '/talleres': 'Talleres',

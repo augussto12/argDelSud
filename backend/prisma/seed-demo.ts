@@ -10,6 +10,11 @@
  *                                                  (solo para bases locales o de prueba)
  *   ... --portal-password=<clave>                → además crea un acceso de demo al Portal del Socio
  *                                                  (familia.demo@argdelsud.com) vinculado a dos hermanos
+ *   ... --profesor-password=<clave>              → además crea el usuario de un profesor de la demo
+ *                                                  (carlos.gomez@argdelsud.com, que dicta dos cursos)
+ *   npm run seed:demo -- --solo-accesos --profesor-password=<clave> [--portal-password=<clave>]
+ *                                                → NO carga ni toca datos: solo crea (o les renueva la clave a)
+ *                                                  esos accesos de demo sobre lo que ya está cargado
  *
  * Nunca toca usuarios, roles ni días. --archivar y --reset exigen escribir el nombre de la base
  * (el que figura en DATABASE_URL) para que no se puedan correr por accidente.
@@ -84,6 +89,73 @@ const NOMBRES_TUTOR = ["Laura", "Marcos", "Silvia", "Diego", "Paula", "Andrés",
 const CALLES = ["Av. San Martín", "Belgrano", "Rivadavia", "Mitre", "Sarmiento", "Castelli", "Moreno", "Las Heras", "Italia", "Alte. Brown", "Av. Colón", "Güemes", "Alsina", "Lavalle"];
 const METODOS = ["efectivo", "efectivo", "efectivo", "transferencia", "transferencia", "debito"];
 
+// ─── Accesos de demo ─────────────────────────────────────────
+
+const argumento = (nombre: string) => process.argv.find((a) => a.startsWith(`--${nombre}=`))?.split("=")[1];
+
+type AlumnoBasico = { id: number; nombre: string; apellido: string };
+
+/** Acceso de una familia al Portal del Socio, vinculado a dos hermanos. */
+async function crearAccesoPortal(alumnos: AlumnoBasico[], clave: string): Promise<string> {
+    const rolSocio = await prisma.rol.findUnique({ where: { nombre: "socio" } });
+    if (clave.length < 6) return "⚠️  Acceso al portal NO creado: la clave de --portal-password debe tener al menos 6 caracteres.";
+    if (!rolSocio) return "⚠️  Acceso al portal NO creado: falta el rol \"socio\" (corré database/07_portal_socio.sql).";
+
+    const email = "familia.demo@argdelsud.com";
+    const existente = await prisma.usuario.findUnique({
+        where: { email },
+        include: { alumnosPortal: { where: { activo: true, alumno: { activo: true } }, include: { alumno: true } } },
+    });
+    // Si el acceso ya existe y tiene alumnos vinculados, se conservan: solo se renueva la clave
+    let hermanos: AlumnoBasico[] = existente?.alumnosPortal.map((v) => v.alumno) ?? [];
+    if (hermanos.length === 0) {
+        // Dos hermanos: el primer par de alumnos con el mismo apellido
+        const porApellido = new Map<string, AlumnoBasico[]>();
+        for (const a of alumnos) porApellido.set(a.apellido, [...(porApellido.get(a.apellido) ?? []), a]);
+        hermanos = [...porApellido.values()].find((g) => g.length >= 2)?.slice(0, 2) ?? alumnos.slice(0, 2);
+    }
+    if (hermanos.length === 0) return "⚠️  Acceso al portal NO creado: no hay alumnos cargados.";
+
+    const password = await bcrypt.hash(clave, 12);
+    const nombre = `Familia ${hermanos[0].apellido}`;
+    const usuario = await prisma.usuario.upsert({
+        where: { email },
+        update: { password, activo: true, rol_id: rolSocio.id, nombre },
+        create: { email, password, rol_id: rolSocio.id, nombre },
+    });
+    await prisma.usuarioAlumno.createMany({ data: hermanos.map((h) => ({ usuario_id: usuario.id, alumno_id: h.id })), skipDuplicates: true });
+    return `Portal del Socio: ${email} (clave: la que pasaste) → ${hermanos.map((h) => `${h.nombre} ${h.apellido}`).join(" y ")}`;
+}
+
+/**
+ * Usuario de un profesor de la demo. Un usuario con rol profesor ES el profesor:
+ * queda con su ficha y ve solo sus cursos. Se usa el primero de la lista (dicta dos talleres).
+ */
+async function crearAccesoProfesor(clave: string): Promise<string> {
+    const demo = PROFESORES[0];
+    const rol = await prisma.rol.findUnique({ where: { nombre: "profesor" } });
+    if (clave.length < 6) return "⚠️  Usuario del profesor NO creado: la clave de --profesor-password debe tener al menos 6 caracteres.";
+    if (!rol) return "⚠️  Usuario del profesor NO creado: falta el rol \"profesor\" (corré `npm run seed`).";
+
+    const ficha = await prisma.profesor.findUnique({
+        where: { dni: demo.dni },
+        include: { talleres: { where: { activo: true }, select: { nombre: true }, orderBy: { nombre: "asc" } } },
+    });
+    if (!ficha) return `⚠️  Usuario del profesor NO creado: ${demo.nombre} ${demo.apellido} no está cargado (primero hay que cargar la demo).`;
+
+    const ocupada = await prisma.usuario.findFirst({ where: { profesor_id: ficha.id, email: { not: demo.email } }, select: { email: true } });
+    if (ocupada) return `⚠️  Usuario del profesor NO creado: ${demo.nombre} ${demo.apellido} ya entra con otro usuario (${ocupada.email}).`;
+
+    const password = await bcrypt.hash(clave, 12);
+    const nombre = `${demo.nombre} ${demo.apellido}`;
+    await prisma.usuario.upsert({
+        where: { email: demo.email },
+        update: { password, activo: true, rol_id: rol.id, nombre, profesor_id: ficha.id },
+        create: { email: demo.email, password, rol_id: rol.id, nombre, profesor_id: ficha.id },
+    });
+    return `Profesor: ${demo.email} (clave: la que pasaste) → ${ficha.talleres.map((t) => t.nombre).join(" y ") || "sin cursos"}`;
+}
+
 async function main() {
     const url = new URL(process.env.DATABASE_URL ?? "");
     const nombreDb = url.pathname.replace("/", "");
@@ -91,6 +163,29 @@ async function main() {
 
     const resetArg = process.argv.find((a) => a.startsWith("--reset"));
     const archivarArg = process.argv.find((a) => a.startsWith("--archivar"));
+    const clavePortal = argumento("portal-password");
+    const claveProfesor = argumento("profesor-password");
+
+    // Solo accesos: no carga ni toca datos, crea los usuarios de demo sobre lo que ya hay
+    if (process.argv.includes("--solo-accesos")) {
+        if (resetArg || archivarArg) {
+            console.error("\n✖ --solo-accesos no se combina con --reset ni --archivar.\n");
+            process.exit(1);
+        }
+        if (clavePortal === undefined && claveProfesor === undefined) {
+            console.error("\n✖ Indicá qué acceso crear: --profesor-password=<clave> y/o --portal-password=<clave>\n");
+            process.exit(1);
+        }
+        const lineas: string[] = [];
+        if (claveProfesor !== undefined) lineas.push(await crearAccesoProfesor(claveProfesor));
+        if (clavePortal !== undefined) {
+            const activos = await prisma.alumno.findMany({ where: { activo: true }, orderBy: { id: "asc" }, select: { id: true, nombre: true, apellido: true } });
+            lineas.push(await crearAccesoPortal(activos, clavePortal));
+        }
+        console.log(`\n✅ Accesos de demo (no se tocó ningún otro dato):\n   ${lineas.join("\n   ")}\n`);
+        return;
+    }
+
     const existentes = await prisma.alumno.count();
 
     if (resetArg && archivarArg) {
@@ -133,6 +228,8 @@ async function main() {
             prisma.inscripcion.deleteMany(),
             prisma.tallerDia.deleteMany(),
             prisma.taller.deleteMany(),
+            // Los usuarios no se borran: se les suelta la ficha para poder borrar los profesores
+            prisma.usuario.updateMany({ where: { profesor_id: { not: null } }, data: { profesor_id: null } }),
             prisma.profesor.deleteMany(),
             prisma.alumno.deleteMany(),
             prisma.auditLog.deleteMany(),
@@ -356,30 +453,8 @@ async function main() {
     });
 
     let accesoDemo = "";
-    const portalArg = process.argv.find((a) => a.startsWith("--portal-password="));
-    if (portalArg) {
-        const clave = portalArg.split("=")[1] ?? "";
-        const rolSocio = await prisma.rol.findUnique({ where: { nombre: "socio" } });
-        if (clave.length < 6) {
-            accesoDemo = "\n   ⚠️  Acceso al portal NO creado: la clave de --portal-password debe tener al menos 6 caracteres.";
-        } else if (!rolSocio) {
-            accesoDemo = "\n   ⚠️  Acceso al portal NO creado: falta el rol \"socio\" (corré database/07_portal_socio.sql).";
-        } else {
-            // Dos hermanos: el primer par de alumnos con el mismo apellido
-            const porApellido = new Map<string, typeof alumnos>();
-            for (const a of alumnos) porApellido.set(a.apellido, [...(porApellido.get(a.apellido) ?? []), a]);
-            const hermanos = [...porApellido.values()].find((g) => g.length >= 2)?.slice(0, 2) ?? alumnos.slice(0, 2);
-            const email = "familia.demo@argdelsud.com";
-            const password = await bcrypt.hash(clave, 12);
-            const usuario = await prisma.usuario.upsert({
-                where: { email },
-                update: { password, activo: true, rol_id: rolSocio.id, nombre: `Familia ${hermanos[0].apellido}` },
-                create: { email, password, rol_id: rolSocio.id, nombre: `Familia ${hermanos[0].apellido}` },
-            });
-            await prisma.usuarioAlumno.createMany({ data: hermanos.map((h) => ({ usuario_id: usuario.id, alumno_id: h.id })) });
-            accesoDemo = `\n   Portal del Socio: ${email} (clave: la que pasaste) → ${hermanos.map((h) => `${h.nombre} ${h.apellido}`).join(" y ")}`;
-        }
-    }
+    if (clavePortal !== undefined) accesoDemo += `\n   ${await crearAccesoPortal(alumnos, clavePortal)}`;
+    if (claveProfesor !== undefined) accesoDemo += `\n   ${await crearAccesoProfesor(claveProfesor)}`;
 
     console.log(`
 ✅ Demo cargada:

@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import api from '../../shared/api/client';
 import type { Profesor, ApiResponse } from '../../shared/types';
-import { Plus, Search, Pencil, Ban, GraduationCap, RotateCcw } from 'lucide-react';
+import { Plus, Search, Pencil, Ban, GraduationCap, RotateCcw, KeyRound } from 'lucide-react';
 import Spinner from '../../shared/components/Spinner';
 import TableLoader from '../../shared/components/TableLoader';
 import TablePagination from '../../shared/components/TablePagination';
@@ -132,7 +132,12 @@ export default function ProfesoresPage() {
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
                   <p className="font-semibold text-heading truncate">{p.apellido}, {p.nombre}</p>
-                  <code className="chip text-xs px-2 py-0.5 rounded-md">DNI: {p.dni}</code>
+                  <code className="chip text-xs px-2 py-0.5 rounded-md">DNI: {p.dni || 'sin cargar'}</code>
+                  {p.usuario && (
+                    <span className={`ml-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold ${p.usuario.activo ? 'bg-success-100 text-success-700' : 'chip'}`} title={p.usuario.email}>
+                      <KeyRound size={10} /> Con usuario
+                    </span>
+                  )}
                 </div>
                 <div className="flex gap-1 shrink-0">{acciones(p, 18)}</div>
               </div>
@@ -174,9 +179,19 @@ export default function ProfesoresPage() {
                 paginatedProfesores.map((p) => (
                   <tr key={p.id} className="border-b border-card hover-row transition-colors">
                     <td className="px-4 py-3 font-semibold text-heading">{p.apellido}</td>
-                    <td className="px-4 py-3 text-body">{p.nombre}</td>
+                    <td className="px-4 py-3 text-body">
+                      {p.nombre}
+                      {p.usuario && (
+                        <span className={`ml-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold align-middle ${p.usuario.activo ? 'bg-success-100 text-success-700' : 'chip'}`}
+                          title={`Entra al sistema con ${p.usuario.email}${p.usuario.activo ? '' : ' (usuario desactivado)'}`}>
+                          <KeyRound size={10} /> Con usuario
+                        </span>
+                      )}
+                    </td>
                     <td className="px-4 py-3">
-                      <code className="chip text-xs px-2 py-0.5 rounded-md">{p.dni}</code>
+                      {p.dni
+                        ? <code className="chip text-xs px-2 py-0.5 rounded-md">{p.dni}</code>
+                        : <span className="text-xs text-warning-600 font-medium">Sin cargar</span>}
                     </td>
                     <td className="px-4 py-3 hidden lg:table-cell text-body">{p.especialidad || '—'}</td>
                     <td className="px-4 py-3 hidden lg:table-cell">

@@ -1,7 +1,7 @@
 import { useEffect, lazy, Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { WifiOff, RefreshCw } from 'lucide-react';
-import { useAuthStore, homeDelRol, ROLES_ADMIN, ROLES_STAFF, ROL_SOCIO } from './shared/hooks/useAuthStore';
+import { useAuthStore, homeDelRol, ROLES_ADMIN, ROLES_STAFF, ROL_SOCIO, ROL_PROFESOR } from './shared/hooks/useAuthStore';
 import MainLayout from './shared/components/layout/MainLayout';
 import PageLoader from './shared/components/PageLoader';
 import ErrorBoundary from './shared/components/ErrorBoundary';
@@ -19,6 +19,7 @@ const UsuariosPage = lazy(() => import('./modules/usuarios/UsuariosPage'));
 const AuditoriaPage = lazy(() => import('./modules/auditoria/AuditoriaPage'));
 const MetricasPage = lazy(() => import('./modules/metricas/MetricasPage'));
 const PortalAdminPage = lazy(() => import('./modules/portalAdmin/PortalAdminPage'));
+const MisCursosPage = lazy(() => import('./modules/profesor/MisCursosPage'));
 const PortalPage = lazy(() => import('./modules/portal/PortalPage'));
 const VerificarCarnetPage = lazy(() => import('./modules/portal/VerificarCarnetPage'));
 
@@ -99,17 +100,21 @@ export default function App() {
               </ProtectedRoute>
             }
           >
-            {/* Acceso: admin + superadmin (un profesor arranca en Asistencia) */}
+            {/* Acceso: admin + superadmin (un profesor arranca en Mis cursos) */}
             <Route path="/" element={<RoleRoute roles={ROLES_ADMIN}><DashboardPage /></RoleRoute>} />
             <Route path="/tesoreria" element={<RoleRoute roles={ROLES_ADMIN}><TesoreriaPage /></RoleRoute>} />
             <Route path="/becas" element={<RoleRoute roles={ROLES_ADMIN}><BecasPage /></RoleRoute>} />
             <Route path="/metricas" element={<RoleRoute roles={ROLES_ADMIN}><MetricasPage /></RoleRoute>} />
             <Route path="/portal-admin" element={<RoleRoute roles={ROLES_ADMIN}><PortalAdminPage /></RoleRoute>} />
+            <Route path="/profesores" element={<RoleRoute roles={ROLES_ADMIN}><ProfesoresPage /></RoleRoute>} />
+            <Route path="/talleres" element={<RoleRoute roles={ROLES_ADMIN}><TalleresPage /></RoleRoute>} />
 
-            {/* Acceso: todo el personal del club (un socio no entra acá) */}
+            {/* Acceso: solo profesores (su pantalla de inicio) */}
+            <Route path="/mis-cursos" element={<RoleRoute roles={[ROL_PROFESOR]}><MisCursosPage /></RoleRoute>} />
+
+            {/* Acceso: todo el personal del club (un socio no entra acá).
+                A un profesor el servidor le muestra solo sus cursos y sus alumnos. */}
             <Route path="/alumnos" element={<RoleRoute roles={ROLES_STAFF}><AlumnosPage /></RoleRoute>} />
-            <Route path="/profesores" element={<RoleRoute roles={ROLES_STAFF}><ProfesoresPage /></RoleRoute>} />
-            <Route path="/talleres" element={<RoleRoute roles={ROLES_STAFF}><TalleresPage /></RoleRoute>} />
             <Route path="/asistencia" element={<RoleRoute roles={ROLES_STAFF}><AsistenciaPage /></RoleRoute>} />
 
             {/* Acceso: solo superadmin */}

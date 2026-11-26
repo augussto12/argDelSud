@@ -6,6 +6,7 @@ import { parseId } from "../../shared/utils/parseId";
 import { handleError } from "../../shared/utils/httpError";
 import { parseFecha } from "../../shared/utils/fechas";
 import { queryBool, queryString } from "../../shared/utils/parseQuery";
+import { esProfesor, filtroAlumnos, filtroInscripciones } from "../../shared/utils/alcanceProfesor";
 
 const ERRORES = {
     notFound: "Alumno no encontrado.",
@@ -17,7 +18,8 @@ export const getAlumnos = async (req: AuthRequest, res: Response): Promise<void>
         const search = queryString(req.query.search);
         const activo = queryBool(req.query.activo);
 
-        const where: any = {};
+        // Un profesor solo ve a los alumnos inscriptos en sus talleres (y solo esas inscripciones)
+        const where: any = { ...filtroAlumnos(req) };
         if (activo !== undefined) where.activo = activo;
         if (search) {
             where.OR = [
@@ -32,7 +34,7 @@ export const getAlumnos = async (req: AuthRequest, res: Response): Promise<void>
             orderBy: [{ apellido: "asc" }, { nombre: "asc" }],
             include: {
                 inscripciones: {
-                    where: { activa: true },
+                    where: { activa: true, ...filtroInscripciones(req) },
                     include: { taller: { select: { id: true, nombre: true } } },
                 },
             },
@@ -47,16 +49,19 @@ export const getAlumnos = async (req: AuthRequest, res: Response): Promise<void>
 export const getAlumnoById = async (req: AuthRequest, res: Response): Promise<void> => {
     try {
         const id = parseId(req.params.id);
-        const alumno = await prisma.alumno.findUnique({
-            where: { id },
+        const alumno = await prisma.alumno.findFirst({
+            where: { id, ...filtroAlumnos(req) },
             include: {
-                inscripciones: {
-                    include: {
-                        taller: true,
-                        cuotas: { orderBy: [{ anio: "desc" }, { mes: "desc" }], take: 12 },
-                        becas: { where: { activa: true } },
+                inscripciones: esProfesor(req)
+                    // Un profesor no ve cuotas ni becas: solo en qué talleres suyos está el alumno
+                    ? { where: filtroInscripciones(req), include: { taller: true } }
+                    : {
+                        include: {
+                            taller: true,
+                            cuotas: { orderBy: [{ anio: "desc" }, { mes: "desc" }], take: 12 },
+                            becas: { where: { activa: true } },
+                        },
                     },
-                },
             },
         });
 
