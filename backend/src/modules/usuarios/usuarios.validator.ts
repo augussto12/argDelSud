@@ -1,16 +1,19 @@
 import { z } from "zod";
+import { emailRequerido, textoRequerido } from "../../shared/utils/zodHelpers";
+
+const password = z.string().min(6, "La contraseña debe tener al menos 6 caracteres").max(100);
 
 export const createUsuarioSchema = z.object({
-    nombre: z.string().min(2, "El nombre es requerido").max(100),
-    email: z.string().email("Email inválido").max(100),
-    password: z.string().min(6, "Mínimo 6 caracteres").max(100),
+    nombre: textoRequerido(2, 100, "El nombre es requerido"),
+    email: emailRequerido,
+    password,
     rol_id: z.number().int().positive("Rol requerido"),
 });
 
 export const updateUsuarioSchema = z.object({
-    nombre: z.string().min(2).max(100).optional(),
-    email: z.string().email().max(100).optional(),
-    password: z.string().min(6).max(100).optional(),
-    rol_id: z.number().int().positive().optional(),
+    nombre: textoRequerido(2, 100, "El nombre es requerido").optional(),
+    email: emailRequerido.optional(),
+    password: password.optional(),
+    rol_id: z.number().int().positive("Rol requerido").optional(),
     activo: z.boolean().optional(),
 });

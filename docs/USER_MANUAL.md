@@ -82,17 +82,33 @@ Gestionar la información de todos los alumnos inscriptos en el club: datos pers
 1. Buscá al alumno en la lista usando el **buscador** (podés buscar por nombre, apellido o DNI).
 2. Hacé clic en el ícono de **lápiz** (✏️) en la fila del alumno.
 3. Modificá los campos que necesites.
-4. Hacé clic en **"Actualizar"**.
+4. Hacé clic en **"Guardar Cambios"**.
 
 ### Cómo desactivar un alumno
 
-1. Hacé clic en el ícono de **papelera** (🗑️) en la fila del alumno.
+1. Hacé clic en el ícono de **prohibido** (🚫) en la fila del alumno.
 2. Confirmá en el diálogo que aparece.
-3. El alumno no se borra — se marca como **inactivo** y deja de aparecer en las listas.
+3. El alumno no se borra — pasa a la pestaña **"Inactivos"**. Además se lo da de baja de sus talleres
+   (libera el cupo y no se le generan más cuotas). Sus cuotas y pagos anteriores se conservan.
+
+### Cómo reactivar un alumno
+
+1. Elegí la pestaña **"Inactivos"** (al lado del buscador).
+2. Hacé clic en **"Reactivar"**.
+3. Volvé a inscribirlo en sus talleres desde la sección Talleres.
+
+> Si al crear un alumno el sistema avisa que el DNI ya existe pero está desactivado, buscalo en "Inactivos" y reactivalo.
+
+### Cómo ver el historial de asistencia de un alumno
+
+1. Hacé clic en el ícono de **planilla** (📋) en la fila del alumno.
+2. Vas a ver su porcentaje de asistencia, presentes y ausentes, y el detalle día por día.
+3. Si está en más de un taller, podés filtrar por taller.
 
 ### Funcionalidades clave
 - **Buscador**: Filtrá por nombre, apellido o DNI escribiendo en el campo de búsqueda.
-- **Filtro de estado**: Podés filtrar para ver solo activos, solo inactivos, o todos.
+- **Filtro de estado**: Pestañas "Activos" e "Inactivos".
+- **Profesores**: un usuario con rol profesor puede consultar la lista y el historial, pero no crear, editar ni desactivar.
 
 ---
 
@@ -181,13 +197,15 @@ Registrar la asistencia diaria de los alumnos a cada taller. Es el módulo que u
 
 ### Cómo ver el historial de asistencia de un alumno
 
-1. Seleccioná el taller y buscá la vista de historial.
-2. Podrás ver las fechas en que asistió y las que faltó.
+Desde la sección **Alumnos**, con el ícono de planilla (📋) de cada alumno. Ver "Alumnos → Cómo ver el historial de asistencia".
 
 ### Funcionalidades clave
-- **Acceso para profesores**: Los profesores con cuenta de usuario pueden tomar asistencia de sus propios talleres.
-- **Asistencia retroactiva**: Podés cambiar la fecha para cargar asistencia de días anteriores.
-- **Una sola vez por día**: No se puede cargar asistencia dos veces para el mismo taller en el mismo día — se sobrescribe.
+- **Acceso para profesores**: los usuarios con rol profesor entran directo a esta pantalla y pueden pasar lista desde el celular. Hoy ven todos los talleres activos (todavía no se limita a "sus" talleres).
+- **Asistencia retroactiva**: podés cambiar la fecha para cargar o corregir días anteriores. No se pueden cargar fechas futuras.
+- **Aviso de día**: si la fecha elegida no coincide con los días en que se dicta el taller, aparece un aviso antes de guardar.
+- **Sin marcar**: los alumnos que queden sin marcar se guardan como ausentes (el sistema lo avisa antes).
+- **Una lista por día**: si volvés a guardar el mismo taller y día, se actualiza la lista anterior.
+- **Cambios sin guardar**: si cambiás de taller o de fecha con marcas sin guardar, el sistema pide confirmación.
 
 ---
 
@@ -208,35 +226,50 @@ El módulo tiene pestañas internas para organizar el trabajo:
 
 ### Cómo generar cuotas
 
-**Cuota individual:**
-1. Hacé clic en **"Generar Cuota"**.
-2. Seleccioná la inscripción (alumno + taller).
-3. Elegí el mes y año.
-4. El sistema calcula el monto automáticamente (aplica becas si las hay).
-5. Confirmá.
+1. En la pestaña **"Cuotas del Mes"** elegí el **mes** y el **año**.
+2. Hacé clic en **"Generar cuotas de <mes>"** y confirmá.
+3. Se generan las cuotas de todos los alumnos activos inscriptos en talleres activos, con el precio del taller
+   y la mejor beca vigente en ese mes.
 
-**Cuotas masivas:**
-1. Hacé clic en **"Generar Masivo"**.
-2. Elegí mes y año.
-3. Se generan cuotas para **todas** las inscripciones activas.
+A tener en cuenta:
+- Se puede repetir sin riesgo: las cuotas que ya existen **no se duplican ni se modifican**.
+- No se generan cuotas de un taller fuera de sus fechas de inicio y fin (el sistema avisa cuáles quedaron afuera).
+- No se le cobra a un alumno un mes anterior a su inscripción.
+- Una beca del 100% deja la cuota en $0 y queda directamente como pagada.
 
 ### Cómo registrar un pago
 
-1. Buscá la cuota en la lista (podés filtrar por estado, mes, año).
-2. Hacé clic en el botón de **"Pagar"** de la cuota.
+1. Buscá la cuota en **"Cuotas del Mes"**, o buscá al alumno en **"Cuenta Alumno"** (ahí ves todas sus cuotas juntas).
+2. Hacé clic en **"Cobrar"**.
 3. Completá:
-   - **Monto** *(obligatorio)* — Debe ser mayor a $0
-   - **Método de pago** — Efectivo, transferencia, etc.
-   - **Observaciones** — Opcional
+   - **Monto** — viene cargado el saldo pendiente. Si es menos, queda como pago parcial. No puede superar el saldo.
+   - **Método de pago** — Efectivo, Transferencia o Débito
+   - **Observaciones** — Opcional (por ejemplo, el número de comprobante)
 4. Hacé clic en **"Registrar Pago"**.
-5. Si el pago cubre el total, la cuota pasa automáticamente a estado **"Pagada"**.
+5. Cuando lo abonado cubre el total, la cuota pasa automáticamente a **"Pagada"**.
+
+### Cómo corregir un pago mal cargado
+
+1. Abrí el **detalle** de la cuota (ícono de ojo 👁️).
+2. En "Pagos registrados", hacé clic en **"Anular"** en ese pago y confirmá.
+3. La cuota vuelve a quedar con ese saldo pendiente.
+
+El pago **no se borra**: queda en el detalle, tachado y marcado como "Anulado", con la fecha. También queda en Auditoría quién lo anuló.
 
 ### Cómo anular una cuota
 
 1. Encontrá la cuota en la lista.
-2. Hacé clic en el botón **"Anular"**.
-3. Confirmá.
-4. La cuota pasa a estado *"Anulada"* y ya no se cuenta como deuda.
+2. Hacé clic en el ícono de **prohibido** (🚫) y confirmá.
+3. La cuota pasa a estado *"Anulada"* y ya no se cuenta como deuda ni en las métricas.
+
+> Una cuota con pagos registrados no se puede anular: primero hay que anular sus pagos desde el detalle.
+
+> **Nada se borra en el sistema.** Alumnos, profesores, talleres, usuarios y becas se desactivan; las cuotas y los pagos se anulan; al quitar un día de un taller, ese horario queda guardado como inactivo.
+
+### Deudores
+
+Lista de alumnos con cuotas pendientes, ordenada por antigüedad de la deuda. **"Mes en curso"** significa que solo
+debe la cuota del mes actual (todavía no está atrasado). Con **"Ver cuenta"** pasás directo a su cuenta para cobrarle.
 
 ### Estados de una cuota
 
@@ -311,13 +344,16 @@ Administrar las cuentas de acceso al sistema. Solo el **Superadmin** puede acced
 1. Hacé clic en el ícono de **lápiz** (✏️).
 2. Podés cambiar nombre, email, rol.
 3. Si dejás la contraseña vacía, **no se cambia** — solo se actualiza si escribís una nueva.
-4. Hacé clic en **"Actualizar"**.
+4. Hacé clic en **"Guardar Cambios"**.
 
-### Cómo desactivar un usuario
+El cambio de rol aplica al instante (el usuario no necesita volver a iniciar sesión).
 
-1. Hacé clic en el ícono de **papelera** (🗑️).
-2. Confirmá.
-3. El usuario ya no puede ingresar al sistema, pero su historial se mantiene.
+### Cómo desactivar o reactivar un usuario
+
+1. Hacé clic en el ícono de **usuario tachado** y confirmá. El usuario pierde el acceso en el momento, pero su historial se mantiene.
+2. Para devolverle el acceso, hacé clic en **"Reactivar"** en su fila.
+
+Protecciones: no podés desactivarte ni cambiarte el rol a vos mismo, y el sistema no permite quedarse sin ningún superadmin activo.
 
 ---
 
@@ -358,6 +394,37 @@ Visualizar estadísticas avanzadas y tendencias del club: crecimiento, comparati
 - Indicadores de rendimiento por taller
 
 > 💡 Las métricas se actualizan automáticamente con los datos del sistema.
+
+---
+
+## 11 bis. Portal del Socio
+
+### ¿Para qué sirve?
+Es la parte del sistema que usan las **familias**, desde el celular. Cada familia entra con su email y contraseña
+y ve solo a sus hijos (o a sí mismo, si es un socio adulto).
+
+### Qué ve la familia
+- **Inicio**: estado de cuenta, actividades con días y horarios, y las novedades del club.
+- **Cuotas**: todas las cuotas con su estado y los pagos registrados.
+- **Asistencia**: presentes y ausentes de los últimos 90 días.
+- **Carnet**: carnet digital con un código QR. Quien lo escanea (la portería, un comercio adherido) ve si el socio está activo y al día.
+
+Si la familia tiene más de un hijo en el club, elige a quién ver con los botones de arriba.
+
+> El pago online todavía no está disponible: figura como "próximamente".
+
+### Cómo dar acceso a una familia (administración)
+1. Entrá a **Portal del Socio** en el menú y hacé clic en **"Nuevo acceso"**.
+2. Buscá y agregá al alumno. Si son hermanos, agregalos a todos en el mismo acceso.
+3. Completá el nombre de la familia, el email con el que van a ingresar y una contraseña.
+4. Hacé clic en **"Crear acceso"** y pasale el email y la contraseña a la familia.
+
+Para quitarle el acceso a alguien usá **"Desactivar"** (se puede reactivar después).
+
+### Cómo publicar una novedad
+1. En **Portal del Socio**, pestaña **"Novedades"**, hacé clic en **"Nueva novedad"**.
+2. Escribí el título y el contenido y hacé clic en **"Publicar"**.
+3. Para que deje de verse usá **"Ocultar"**. No se borra: la podés volver a publicar.
 
 ---
 

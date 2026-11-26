@@ -1,183 +1,168 @@
 import { Response } from "express";
 import prisma from "../../prismaClient";
 import { AuthRequest } from "../../shared/middlewares/authMiddleware";
-import logger from "../../shared/utils/logger";
-import { Decimal } from "@prisma/client/runtime/library";
+import { handleError } from "../../shared/utils/httpError";
+import { ultimosPeriodos } from "../../shared/utils/fechas";
+import { queryIntEnRango } from "../../shared/utils/parseQuery";
+import { INSCRIPCION_VIGENTE } from "../talleres/talleres.controller";
+
+const MESES_NOMBRE = ["", "Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"];
+
+const redondear = (n: number) => Math.round(n * 100) / 100;
 
 // ─── Métricas financieras completas (Cash Flow) ─────────────
+// Las cuotas anuladas y los pagos anulados quedan fuera de todos los totales.
 
 export const getMetricas = async (req: AuthRequest, res: Response): Promise<void> => {
     try {
-        const meses = parseInt((req.query.meses as string) || "12");
-        const now = new Date();
-        const mesActual = now.getMonth() + 1;
-        const anioActual = now.getFullYear();
+        const meses = queryIntEnRango(req.query.meses, 12, 1, 36);
+        const periodos = ultimosPeriodos(meses); // termina en el mes actual (hora de Argentina)
+        const noAnulada = { estado: { not: "anulada" } };
 
-        const MESES_NOMBRE = [
-            "", "Ene", "Feb", "Mar", "Abr", "May", "Jun",
-            "Jul", "Ago", "Sep", "Oct", "Nov", "Dic",
-        ];
-
-        // Generar lista de periodos
-        const periodos = Array.from({ length: meses }, (_, i) => {
-            const fecha = new Date(anioActual, mesActual - 1 - i, 1);
-            return { mes: fecha.getMonth() + 1, anio: fecha.getFullYear() };
-        }).reverse();
-
-        const periodosFilter = periodos.map((p) => ({ mes: p.mes, anio: p.anio }));
-
-        // ─── 1. Talleres activos ───
-        const talleres = await prisma.taller.findMany({
-            where: { activo: true },
-            select: { id: true, nombre: true, precio_mensual: true },
-            orderBy: { nombre: "asc" },
-        });
-
-        // ─── 2. Cash flow mensual con queries agrupadas ───
-        const [facturadosPorPeriodo, cobradosPorPeriodo, cuotasTotales, cuotasPagadasTotales] = await Promise.all([
-            // Facturado por mes/año
+        const [
+            talleres,
+            facturadoPorPeriodo,
+            pagadasPorPeriodo,
+            pagosDelRango,
+            recaudadoPorCuota,
+            inscriptosPorTaller,
+            pendientesPorInscripcion,
+            cuotasPendientes,
+            totalBecas,
+            alumnosActivos,
+            inscripcionesActivas,
+        ] = await Promise.all([
+            prisma.taller.findMany({
+                where: { activo: true },
+                select: { id: true, nombre: true, precio_mensual: true },
+                orderBy: { nombre: "asc" },
+            }),
+            // Facturado y cantidad de cuotas por mes/año
             prisma.cuota.groupBy({
                 by: ["mes", "anio"],
                 _sum: { monto_final: true },
                 _count: true,
-                where: { estado: { not: "anulada" }, OR: periodosFilter },
+                where: { ...noAnulada, OR: periodos },
             }),
-            // Cobrado por mes/año
+            prisma.cuota.groupBy({
+                by: ["mes", "anio"],
+                _count: true,
+                where: { estado: "pagada", OR: periodos },
+            }),
+            // Cobrado por mes/año (según el período de la cuota)
             prisma.pago.findMany({
-                where: { cuota: { OR: periodosFilter } },
-                select: {
-                    monto_abonado: true,
-                    cuota: { select: { mes: true, anio: true } },
-                },
+                where: { anulado: false, cuota: { ...noAnulada, OR: periodos } },
+                select: { monto_abonado: true, cuota: { select: { mes: true, anio: true } } },
             }),
-            // Total cuotas (no anuladas) por periodo
-            prisma.cuota.groupBy({
-                by: ["mes", "anio"],
+            // Recaudado histórico, para el ranking por taller
+            prisma.pago.findMany({
+                where: { anulado: false, cuota: noAnulada },
+                select: { monto_abonado: true, cuota: { select: { inscripcion: { select: { taller_id: true } } } } },
+            }),
+            prisma.inscripcion.groupBy({
+                by: ["taller_id"],
                 _count: true,
-                where: { estado: { not: "anulada" }, OR: periodosFilter },
+                where: INSCRIPCION_VIGENTE,
             }),
-            // Cuotas pagadas por periodo
-            prisma.cuota.groupBy({
-                by: ["mes", "anio"],
-                _count: true,
-                where: { estado: "pagada", OR: periodosFilter },
+            prisma.cuota.findMany({
+                where: { estado: "pendiente" },
+                select: { inscripcion: { select: { taller_id: true } } },
             }),
+            // Deuda total = saldo de todas las cuotas pendientes
+            prisma.cuota.findMany({
+                where: { estado: "pendiente" },
+                select: { monto_final: true, pagos: { where: { anulado: false }, select: { monto_abonado: true } } },
+            }),
+            prisma.cuota.aggregate({ _sum: { descuento_aplicado: true }, where: noAnulada }),
+            prisma.alumno.count({ where: { activo: true } }),
+            prisma.inscripcion.count({ where: INSCRIPCION_VIGENTE }),
         ]);
 
-        // Agrupar cobrados por mes/año
-        const cobradosMap = new Map<string, number>();
-        for (const pago of cobradosPorPeriodo) {
-            const key = `${pago.cuota.mes}-${pago.cuota.anio}`;
-            cobradosMap.set(key, (cobradosMap.get(key) || 0) + Number(pago.monto_abonado));
-        }
+        // ─── Cash flow mensual ───
+        const key = (p: { mes: number; anio: number }) => `${p.mes}-${p.anio}`;
 
-        // Mapas de facturado, totales y pagadas
-        const facturadoMap = new Map(facturadosPorPeriodo.map((f) => [`${f.mes}-${f.anio}`, Number(f._sum.monto_final || 0)]));
-        const cuotasTotalMap = new Map(cuotasTotales.map((c) => [`${c.mes}-${c.anio}`, c._count]));
-        const cuotasPagadasMap = new Map(cuotasPagadasTotales.map((c) => [`${c.mes}-${c.anio}`, c._count]));
+        const cobradoMap = new Map<string, number>();
+        for (const pago of pagosDelRango) {
+            const k = key(pago.cuota);
+            cobradoMap.set(k, (cobradoMap.get(k) || 0) + Number(pago.monto_abonado));
+        }
+        const facturadoMap = new Map(facturadoPorPeriodo.map((f) => [key(f), { monto: Number(f._sum.monto_final || 0), cuotas: f._count }]));
+        const pagadasMap = new Map(pagadasPorPeriodo.map((c) => [key(c), c._count]));
 
         const cashFlow = periodos.map((p) => {
-            const key = `${p.mes}-${p.anio}`;
-            const facturado = facturadoMap.get(key) || 0;
-            const cobrado = cobradosMap.get(key) || 0;
-            const cuotasTotal = cuotasTotalMap.get(key) || 0;
-            const cuotasPagadas = cuotasPagadasMap.get(key) || 0;
+            const facturado = facturadoMap.get(key(p))?.monto || 0;
+            const cuotasTotal = facturadoMap.get(key(p))?.cuotas || 0;
+            const cobrado = redondear(cobradoMap.get(key(p)) || 0);
+            const cuotasPagadas = pagadasMap.get(key(p)) || 0;
 
             return {
                 periodo: `${MESES_NOMBRE[p.mes]} ${p.anio}`,
                 mes: p.mes,
                 anio: p.anio,
-                facturado,
+                facturado: redondear(facturado),
                 cobrado,
-                pendiente: facturado - cobrado,
+                pendiente: redondear(Math.max(0, facturado - cobrado)),
                 cobrabilidad: cuotasTotal > 0 ? Math.round((cuotasPagadas / cuotasTotal) * 100) : 0,
                 cuotasTotal,
                 cuotasPagadas,
             };
         });
 
-        // ─── 3. Ranking de talleres (queries en paralelo) ───
-        const rankingTalleres = await Promise.all(
-            talleres.map(async (taller) => {
-                const [recaudado, inscriptosActivos, cuotasPendientes] = await Promise.all([
-                    prisma.pago.aggregate({
-                        _sum: { monto_abonado: true },
-                        where: { cuota: { inscripcion: { taller_id: taller.id } } },
-                    }),
-                    prisma.inscripcion.count({
-                        where: { taller_id: taller.id, activa: true },
-                    }),
-                    prisma.cuota.count({
-                        where: { inscripcion: { taller_id: taller.id }, estado: "pendiente" },
-                    }),
-                ]);
+        // ─── Ranking de talleres ───
+        const recaudadoPorTaller = new Map<number, number>();
+        for (const pago of recaudadoPorCuota) {
+            const tallerId = pago.cuota.inscripcion.taller_id;
+            recaudadoPorTaller.set(tallerId, (recaudadoPorTaller.get(tallerId) || 0) + Number(pago.monto_abonado));
+        }
+        const inscriptosMap = new Map(inscriptosPorTaller.map((i) => [i.taller_id, i._count]));
+        const pendientesPorTaller = new Map<number, number>();
+        for (const c of pendientesPorInscripcion) {
+            const tallerId = c.inscripcion.taller_id;
+            pendientesPorTaller.set(tallerId, (pendientesPorTaller.get(tallerId) || 0) + 1);
+        }
 
+        const rankingTalleres = talleres
+            .map((taller) => {
+                const inscriptos = inscriptosMap.get(taller.id) || 0;
+                const precio = Number(taller.precio_mensual);
                 return {
                     id: taller.id,
                     nombre: taller.nombre,
-                    precio_mensual: Number(taller.precio_mensual),
-                    recaudado: Number(recaudado._sum.monto_abonado || 0),
-                    inscriptos: inscriptosActivos,
-                    cuotasPendientes,
-                    proyeccion_mensual: inscriptosActivos * Number(taller.precio_mensual),
+                    precio_mensual: precio,
+                    recaudado: redondear(recaudadoPorTaller.get(taller.id) || 0),
+                    inscriptos,
+                    cuotasPendientes: pendientesPorTaller.get(taller.id) || 0,
+                    proyeccion_mensual: redondear(inscriptos * precio),
                 };
             })
-        );
+            .sort((a, b) => b.recaudado - a.recaudado || a.nombre.localeCompare(b.nombre, "es"));
 
-        rankingTalleres.sort((a, b) => b.recaudado - a.recaudado);
+        // ─── Resumen ───
+        const mesActualData = cashFlow[cashFlow.length - 1];
 
-        // ─── 4. Resumen general mes actual ───
-        const mesActualData = cashFlow[cashFlow.length - 1] || {};
-
-        // Deuda total acumulada
-        const deudaTotal = await prisma.cuota.findMany({
-            where: { estado: "pendiente" },
-            include: { pagos: { select: { monto_abonado: true } } },
-        });
-
-        let totalDeuda = new Decimal(0);
-        for (const cuota of deudaTotal) {
-            const abonado = cuota.pagos.reduce(
-                (sum: any, p: any) => sum.plus(p.monto_abonado),
-                new Decimal(0)
-            );
-            totalDeuda = totalDeuda.plus(cuota.monto_final.minus(abonado));
-        }
-
-        // Total becas en $ (descuentos aplicados)
-        const totalBecas = await prisma.cuota.aggregate({
-            _sum: { descuento_aplicado: true },
-        });
-
-        // Proyección mensual total
-        const totalProyeccion = rankingTalleres.reduce((s, t) => s + t.proyeccion_mensual, 0);
-
-        // Alumnos activos
-        const [alumnosActivos, totalInscripcionesActivas] = await Promise.all([
-            prisma.alumno.count({ where: { activo: true } }),
-            prisma.inscripcion.count({ where: { activa: true } }),
-        ]);
+        const deudaTotal = cuotasPendientes.reduce((total, cuota) => {
+            const abonado = cuota.pagos.reduce((s, p) => s + Number(p.monto_abonado), 0);
+            return total + Math.max(0, Number(cuota.monto_final) - abonado);
+        }, 0);
 
         res.json({
             ok: true,
             data: {
                 resumen: {
-                    recaudadoMesActual: (mesActualData as any).cobrado || 0,
-                    facturadoMesActual: (mesActualData as any).facturado || 0,
-                    cobrabilidadMesActual: (mesActualData as any).cobrabilidad || 0,
-                    proyeccionMensual: totalProyeccion,
-                    deudaTotal: Number(totalDeuda),
+                    recaudadoMesActual: mesActualData?.cobrado || 0,
+                    facturadoMesActual: mesActualData?.facturado || 0,
+                    cobrabilidadMesActual: mesActualData?.cobrabilidad || 0,
+                    proyeccionMensual: redondear(rankingTalleres.reduce((s, t) => s + t.proyeccion_mensual, 0)),
+                    deudaTotal: redondear(deudaTotal),
                     totalBecasDescuento: Number(totalBecas._sum.descuento_aplicado || 0),
                     alumnosActivos,
-                    inscripcionesActivas: totalInscripcionesActivas,
+                    inscripcionesActivas,
                 },
                 cashFlow,
                 rankingTalleres,
             },
         });
     } catch (err) {
-        logger.error({ err }, "Error obteniendo métricas");
-        res.status(500).json({ ok: false, message: "Error interno del servidor." });
+        handleError(res, err, "Error obteniendo métricas");
     }
 };
-

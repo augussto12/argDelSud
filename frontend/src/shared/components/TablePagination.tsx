@@ -55,7 +55,7 @@ export default function TablePagination({
               onPageSizeChange(Number(e.target.value));
               onPageChange(1);
             }}
-            className="py-1 pl-2 pr-6 rounded-lg border border-card bg-card text-body text-xs font-medium appearance-none cursor-pointer"
+            className="py-1 pl-2 pr-6 rounded-lg border border-input bg-input text-body text-xs font-medium cursor-pointer"
           >
             {pageSizeOptions.map(opt => (
               <option key={opt} value={opt}>{opt}</option>
@@ -71,7 +71,7 @@ export default function TablePagination({
           <button
             onClick={() => onPageChange(1)}
             disabled={currentPage === 1}
-            className="p-1.5 rounded-lg hover:bg-surface transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-default"
+            className="p-1.5 rounded-lg hover-surface transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-default"
             title="Primera página"
           >
             <ChevronsLeft className="w-4 h-4 text-muted" />
@@ -80,7 +80,7 @@ export default function TablePagination({
           <button
             onClick={() => onPageChange(currentPage - 1)}
             disabled={currentPage === 1}
-            className="p-1.5 rounded-lg hover:bg-surface transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-default"
+            className="p-1.5 rounded-lg hover-surface transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-default"
             title="Anterior"
           >
             <ChevronLeft className="w-4 h-4 text-muted" />
@@ -98,7 +98,7 @@ export default function TablePagination({
                   className={`min-w-[32px] h-8 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                     p === currentPage
                       ? 'bg-accent-500 text-white shadow-sm shadow-accent-500/20'
-                      : 'text-muted hover:bg-surface hover:text-body'
+                      : 'text-muted hover-surface hover:text-body'
                   }`}
                 >
                   {p}
@@ -116,7 +116,7 @@ export default function TablePagination({
           <button
             onClick={() => onPageChange(currentPage + 1)}
             disabled={currentPage === totalPages}
-            className="p-1.5 rounded-lg hover:bg-surface transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-default"
+            className="p-1.5 rounded-lg hover-surface transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-default"
             title="Siguiente"
           >
             <ChevronRight className="w-4 h-4 text-muted" />
@@ -125,7 +125,7 @@ export default function TablePagination({
           <button
             onClick={() => onPageChange(totalPages)}
             disabled={currentPage === totalPages}
-            className="p-1.5 rounded-lg hover:bg-surface transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-default"
+            className="p-1.5 rounded-lg hover-surface transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-default"
             title="Última página"
           >
             <ChevronsRight className="w-4 h-4 text-muted" />

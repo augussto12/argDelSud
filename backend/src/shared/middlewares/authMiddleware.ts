@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from "express";
 import jwt from "jsonwebtoken";
 import prisma from "../../prismaClient";
 import { config } from "../config/app.config";
+import logger from "../utils/logger";
 
 export interface UserPayload {
     id: number;
@@ -13,6 +14,14 @@ export interface AuthRequest extends Request {
     user?: UserPayload;
 }
 
+/**
+ * Verifica el JWT y carga el usuario desde la base.
+ *
+ * Códigos:
+ *  - 401 → no hay sesión válida (sin token, token vencido/inválido, usuario desactivado).
+ *          El frontend cierra sesión y manda al login.
+ *  - 403 → hay sesión pero el rol no alcanza (ver authorizeRole).
+ */
 export const authenticateToken = async (req: AuthRequest, res: Response, next: NextFunction): Promise<void> => {
     const authHeader = req.headers["authorization"];
     const token = authHeader && authHeader.split(" ")[1];
@@ -22,24 +31,32 @@ export const authenticateToken = async (req: AuthRequest, res: Response, next: N
         return;
     }
 
+    let decoded: UserPayload;
     try {
-        const decoded = jwt.verify(token, config.jwt.secret) as UserPayload;
+        decoded = jwt.verify(token, config.jwt.secret, { algorithms: [config.jwt.algorithm] }) as UserPayload;
+    } catch {
+        res.status(401).json({ ok: false, message: "Tu sesión venció. Volvé a iniciar sesión." });
+        return;
+    }
 
-        // Verificar que el usuario sigue activo en la DB
+    try {
+        // El rol y el estado se leen de la base en cada request: si a alguien le cambian
+        // el rol o lo desactivan, aplica al instante y no cuando venza el token.
         const usuario = await prisma.usuario.findUnique({
             where: { id: decoded.id },
-            select: { activo: true },
+            select: { id: true, email: true, activo: true, rol: { select: { nombre: true } } },
         });
 
         if (!usuario || !usuario.activo) {
-            res.status(403).json({ ok: false, message: "Usuario desactivado." });
+            res.status(401).json({ ok: false, message: "Usuario desactivado." });
             return;
         }
 
-        req.user = decoded;
+        req.user = { id: usuario.id, email: usuario.email, rol: usuario.rol.nombre };
         next();
-    } catch {
-        res.status(403).json({ ok: false, message: "Token inválido o expirado." });
+    } catch (err) {
+        logger.error({ err }, "Error verificando usuario autenticado");
+        res.status(500).json({ ok: false, message: "Error interno del servidor." });
     }
 };
 
@@ -52,3 +69,15 @@ export const authorizeRole = (roles: string[]) => {
         next();
     };
 };
+
+/** Roles con acceso a administración y tesorería. */
+export const ROLES_ADMIN = ["superadmin", "admin"];
+
+/**
+ * Personal del club. El rol "socio" (portal) queda afuera: un socio solo puede usar
+ * /api/portal, nunca los listados internos de alumnos, profesores, talleres o asistencia.
+ */
+export const ROLES_STAFF = ["superadmin", "admin", "profesor"];
+
+/** Usuarios del portal del socio. */
+export const ROL_SOCIO = "socio";

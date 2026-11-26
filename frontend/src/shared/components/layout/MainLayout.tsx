@@ -1,13 +1,16 @@
-import { Outlet } from 'react-router-dom';
+import { Suspense, useEffect, useState } from 'react';
+import { Outlet, useLocation } from 'react-router-dom';
 import Sidebar from './Sidebar';
 import Header from './Header';
 import ToastContainer from '../ToastContainer';
 import ConfirmModal from '../ConfirmModal';
+import PageLoader from '../PageLoader';
+import ErrorBoundary from '../ErrorBoundary';
 import { useUIStore } from '../../hooks/useUIStore';
-import { useEffect, useState } from 'react';
 
 export default function MainLayout() {
   const { sidebarOpen } = useUIStore();
+  const location = useLocation();
   const [isDesktop, setIsDesktop] = useState(window.innerWidth >= 1024);
 
   useEffect(() => {
@@ -33,8 +36,14 @@ export default function MainLayout() {
         style={{ marginLeft }}
       >
         <Header />
-        <main className="flex-1 p-4 lg:p-6 overflow-auto animate-fadeIn">
-          <Outlet />
+        <main className="flex-1 p-4 lg:p-6 min-w-0">
+          {/* Suspense y ErrorBoundary por página: al navegar (o si una pantalla falla)
+              el menú y el encabezado quedan en su lugar. La key reinicia el boundary al cambiar de ruta. */}
+          <ErrorBoundary key={location.pathname}>
+            <Suspense fallback={<PageLoader />}>
+              <Outlet />
+            </Suspense>
+          </ErrorBoundary>
         </main>
       </div>
       <ToastContainer />

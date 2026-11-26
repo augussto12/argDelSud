@@ -2,6 +2,9 @@ import { useState, useEffect, useCallback } from 'react';
 import api from '../../../shared/api/client';
 import { useToastStore } from '../../../shared/hooks/useToastStore';
 import { showConfirm } from '../../../shared/hooks/useConfirmStore';
+import { useDebounce } from '../../../shared/hooks/useDebounce';
+import { getErrorMessage, getFieldErrors } from '../../../shared/utils/apiError';
+import { fechaParaInput } from '../../../shared/utils/format';
 
 export interface Beca {
   id: number;
@@ -34,32 +37,38 @@ export function useBecas() {
   const [form, setForm] = useState(EMPTY_FORM);
   const [loading, setLoading] = useState(false);
   const [loadingPage, setLoadingPage] = useState(true);
-  const [mensaje, setMensaje] = useState('');
+  const [errorCarga, setErrorCarga] = useState('');
+  const debouncedSearchInsc = useDebounce(searchInsc, 300);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
 
   const fetchBecas = useCallback(async () => {
+    setErrorCarga('');
     try {
-      const params: any = {};
+      const params: Record<string, string> = {};
       if (filtroActiva !== '') params.activa = filtroActiva;
       const { data } = await api.get('/becas', { params });
       setBecas(data.data || []);
-    } catch { setBecas([]); }
+    } catch (err) {
+      setBecas([]);
+      setErrorCarga(getErrorMessage(err, 'No se pudieron cargar las becas.'));
+    }
     finally { setLoadingPage(false); }
   }, [filtroActiva]);
 
   const fetchInscripciones = useCallback(async () => {
     try {
-      const params: any = {};
-      if (searchInsc) params.search = searchInsc;
+      const params: Record<string, string> = {};
+      if (debouncedSearchInsc.trim()) params.search = debouncedSearchInsc.trim();
       const { data } = await api.get('/becas/inscripciones', { params });
       setInscripciones(data.data || []);
     } catch { setInscripciones([]); }
-  }, [searchInsc]);
+  }, [debouncedSearchInsc]);
 
   useEffect(() => { setPage(1); fetchBecas(); }, [fetchBecas]);
-  useEffect(() => { if (showModal) fetchInscripciones(); }, [showModal, fetchInscripciones]);
+  // Solo hace falta la lista de inscripciones al crear (al editar, la inscripción no se cambia)
+  useEffect(() => { if (showModal && !editingBeca) fetchInscripciones(); }, [showModal, editingBeca, fetchInscripciones]);
 
   const paginatedBecas = becas.slice((page - 1) * pageSize, page * pageSize);
 
@@ -75,10 +84,10 @@ export function useBecas() {
     setEditingBeca(beca);
     setForm({
       inscripcion_id: '',
-      porcentaje_descuento: beca.porcentaje_descuento,
+      porcentaje_descuento: String(parseFloat(beca.porcentaje_descuento)),
       motivo: beca.motivo || '',
-      fecha_inicio: beca.fecha_inicio.split('T')[0],
-      fecha_fin: beca.fecha_fin.split('T')[0],
+      fecha_inicio: fechaParaInput(beca.fecha_inicio),
+      fecha_fin: fechaParaInput(beca.fecha_fin),
       aplicar_cuota_actual: true,
     });
     setFieldErrors({});
@@ -86,6 +95,7 @@ export function useBecas() {
   };
 
   const handleSubmit = async () => {
+    if (loading) return;
     const errs: Record<string, string> = {};
     if (!editingBeca && !form.inscripcion_id) errs.inscripcion_id = 'Seleccioná un alumno inscripto';
     const pct = parseFloat(form.porcentaje_descuento);
@@ -93,6 +103,7 @@ export function useBecas() {
     else if (pct < 1 || pct > 100) errs.porcentaje_descuento = 'Debe ser entre 1 y 100';
     if (!form.fecha_inicio) errs.fecha_inicio = 'La fecha de inicio es obligatoria';
     if (!form.fecha_fin) errs.fecha_fin = 'La fecha de fin es obligatoria';
+    else if (form.fecha_inicio && form.fecha_fin < form.fecha_inicio) errs.fecha_fin = 'No puede ser anterior al inicio';
     setFieldErrors(errs);
     if (Object.keys(errs).length > 0) return;
 
@@ -106,8 +117,7 @@ export function useBecas() {
           fecha_fin: form.fecha_fin,
           aplicar_cuota_actual: form.aplicar_cuota_actual,
         });
-        setMensaje(data.cuotaActualizada ? 'Beca actualizada y descuento aplicado a la cuota del mes' : 'Beca actualizada');
-        useToastStore.getState().success(data.cuotaActualizada ? 'Beca actualizada y descuento aplicado' : 'Beca actualizada');
+        useToastStore.getState().success('Beca actualizada', data.cuotaActualizada ? 'Se recalculó la cuota pendiente de este mes.' : undefined);
       } else {
         const { data } = await api.post('/becas', {
           inscripcion_id: parseInt(form.inscripcion_id),
@@ -117,32 +127,26 @@ export function useBecas() {
           fecha_fin: form.fecha_fin,
           aplicar_cuota_actual: form.aplicar_cuota_actual,
         });
-        setMensaje(data.cuotaActualizada ? 'Beca creada y descuento aplicado a la cuota del mes' : 'Beca creada correctamente');
-        useToastStore.getState().success(data.cuotaActualizada ? 'Beca creada y descuento aplicado' : 'Beca creada exitosamente');
+        useToastStore.getState().success('Beca creada', data.cuotaActualizada ? 'Se recalculó la cuota pendiente de este mes.' : 'Se aplica a las cuotas que se generen dentro de su vigencia.');
       }
       setShowModal(false);
       fetchBecas();
-    } catch (err: any) {
-      const data = err.response?.data;
-      if (data?.errors?.length) {
-        const srvErrs: Record<string, string> = {};
-        data.errors.forEach((e: any) => { srvErrs[e.campo] = e.mensaje; });
-        setFieldErrors(srvErrs);
-      } else {
-        useToastStore.getState().error(data?.message || 'Error al guardar beca');
-      }
+    } catch (err) {
+      const porCampo = getFieldErrors(err);
+      if (porCampo) setFieldErrors(porCampo);
+      else useToastStore.getState().error(getErrorMessage(err, 'Error al guardar beca'));
     } finally { setLoading(false); }
   };
 
   const handleDesactivar = async (id: number) => {
-    const confirmed = await showConfirm({ title: 'Desactivar beca', message: '¿Seguro que querés desactivar esta beca?', confirmText: 'Desactivar', variant: 'danger' });
+    const confirmed = await showConfirm({ title: 'Desactivar beca', message: '¿Seguro que querés desactivar esta beca? Las cuotas ya generadas no cambian; las próximas se generan sin descuento.', confirmText: 'Desactivar', variant: 'danger' });
     if (!confirmed) return;
     try {
       await api.patch(`/becas/${id}/desactivar`);
       useToastStore.getState().success('Beca desactivada');
       fetchBecas();
-    } catch (err: any) {
-      useToastStore.getState().error(err.response?.data?.message || 'Error al desactivar beca');
+    } catch (err) {
+      useToastStore.getState().error(getErrorMessage(err, 'Error al desactivar beca'));
     }
   };
 
@@ -152,7 +156,7 @@ export function useBecas() {
     searchInsc, setSearchInsc,
     showModal, setShowModal,
     editingBeca, form, setForm,
-    loading, loadingPage, mensaje, setMensaje,
+    loading, loadingPage, errorCarga,
     fieldErrors, setFieldErrors,
     page, setPage, pageSize, setPageSize,
     openCreate, openEdit, handleSubmit, handleDesactivar,

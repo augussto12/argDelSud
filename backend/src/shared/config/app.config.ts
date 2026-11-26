@@ -16,10 +16,14 @@ export const config = {
     },
 
     rateLimit: {
+        // Límite general por IP. Una oficina entera suele salir por la misma IP y cada
+        // pantalla hace varias peticiones, así que tiene que ser holgado (antes eran 200
+        // y se agotaba en minutos de uso normal).
         global: {
             windowMs: 15 * 60 * 1000, // 15 minutos
-            max: 200,
+            max: 3000,
         },
+        // Intentos de login FALLIDOS por IP (los correctos no cuentan).
         auth: {
             windowMs: 15 * 60 * 1000,
             max: 20,

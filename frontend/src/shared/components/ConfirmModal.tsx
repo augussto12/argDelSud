@@ -37,7 +37,7 @@ export default function ConfirmModal() {
   const Icon = variant === 'default' ? Info : AlertTriangle;
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-[60] flex items-center justify-center p-4" role="alertdialog" aria-modal="true" aria-label={options.title || 'Confirmación'}>
       <div className="absolute inset-0 bg-black/40 backdrop-blur-sm animate-fadeIn" onClick={cancel} />
       <div className="relative bg-card rounded-2xl shadow-2xl w-full max-w-sm p-6 animate-slideUp border border-card">
         {/* Icon */}
@@ -57,14 +57,17 @@ export default function ConfirmModal() {
 
         {/* Actions */}
         <div className="flex gap-3">
+          {/* En acciones destructivas el foco arranca en "Cancelar": un Enter apurado no borra nada */}
           <button
             onClick={cancel}
-            className="flex-1 px-4 py-2.5 text-sm font-semibold text-secondary-600 bg-surface hover:bg-secondary-200 rounded-xl transition-colors cursor-pointer"
+            autoFocus={variant === 'danger'}
+            className="flex-1 px-4 py-2.5 text-sm font-semibold text-body border border-card hover-surface rounded-xl transition-colors cursor-pointer"
           >
             {options.cancelText || 'Cancelar'}
           </button>
           <button
             onClick={confirm}
+            autoFocus={variant !== 'danger'}
             className={`flex-1 px-4 py-2.5 text-sm font-semibold text-white rounded-xl transition-colors focus:outline-none focus:ring-2 cursor-pointer ${styles.button}`}
           >
             {options.confirmText || 'Confirmar'}

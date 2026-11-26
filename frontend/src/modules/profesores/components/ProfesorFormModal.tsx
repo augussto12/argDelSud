@@ -3,6 +3,7 @@ import api from '../../../shared/api/client';
 import type { Profesor } from '../../../shared/types';
 import Modal from '../../../shared/components/Modal';
 import { useToastStore } from '../../../shared/hooks/useToastStore';
+import { getErrorMessage, getFieldErrors } from '../../../shared/utils/apiError';
 
 interface Props {
   profesor: Profesor | null;
@@ -65,22 +66,17 @@ export default function ProfesorFormModal({ profesor, onClose, onSaved }: Props)
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault(); setServerError('');
-    if (!validate()) return;
+    if (saving || !validate()) return;
     setSaving(true);
     try {
       if (isEdit) await api.put(`/profesores/${profesor!.id}`, form);
       else await api.post('/profesores', form);
-      useToastStore.getState().success(isEdit ? 'Profesor editado exitosamente' : 'Profesor creado exitosamente');
+      useToastStore.getState().success(isEdit ? 'Profesor actualizado' : 'Profesor creado');
       onSaved(); onClose();
-    } catch (err: any) {
-      const data = err.response?.data;
-      if (data?.errors?.length) {
-        const errs: Record<string, string> = {};
-        data.errors.forEach((e: any) => { errs[e.campo] = e.mensaje; });
-        setFieldErrors(errs);
-      } else {
-        setServerError(data?.message || 'Error al guardar');
-      }
+    } catch (err) {
+      const porCampo = getFieldErrors(err);
+      if (porCampo) setFieldErrors(porCampo);
+      else setServerError(getErrorMessage(err, 'Error al guardar. Verificá los datos.'));
     }
     finally { setSaving(false); }
   };
@@ -99,10 +95,10 @@ export default function ProfesorFormModal({ profesor, onClose, onSaved }: Props)
         </div>
         <div className="flex justify-end gap-3 pt-2">
           <button type="button" onClick={onClose}
-            className="px-4 py-2.5 rounded-xl border border-card text-sm font-medium text-body hover:bg-secondary-50 transition-colors cursor-pointer">Cancelar</button>
+            className="px-4 py-2.5 rounded-xl border border-card text-sm font-medium text-body hover-surface transition-colors cursor-pointer">Cancelar</button>
           <button type="submit" disabled={saving}
-            className="px-4 py-2.5 rounded-xl bg-primary-500 text-white text-sm font-semibold hover:bg-primary-600 disabled:opacity-50 transition-colors cursor-pointer">
-            {saving ? 'Guardando...' : isEdit ? 'Guardar' : 'Crear'}
+            className="px-5 py-2.5 rounded-xl bg-accent-500 text-white text-sm font-semibold hover:bg-accent-600 disabled:opacity-50 transition-colors cursor-pointer">
+            {saving ? 'Guardando...' : isEdit ? 'Guardar Cambios' : 'Crear Profesor'}
           </button>
         </div>
       </form>

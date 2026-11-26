@@ -8,7 +8,7 @@ dotenv.config();
 import "./shared/config/env";
 import { config } from "./shared/config/app.config";
 import { configureSecurity } from "./shared/config/security";
-import { globalErrorHandler } from "./shared/middlewares/errorHandler";
+import { globalErrorHandler, notFoundHandler } from "./shared/middlewares/errorHandler";
 import logger from "./shared/utils/logger";
 
 // Imports de rutas por módulo
@@ -23,11 +23,17 @@ import dashboardRoutes from "./modules/dashboard/dashboard.routes";
 import usuarioRoutes from "./modules/usuarios/usuarios.routes";
 import auditoriaRoutes from "./modules/auditoria/auditoria.routes";
 import metricasRoutes from "./modules/metricas/metricas.routes";
+import portalRoutes from "./modules/portal/portal.routes";
+import portalAdminRoutes from "./modules/portal/portalAdmin.routes";
 
 const app = express();
 
 // 1. Trust proxy
-app.set("trust proxy", 1);
+// Se confía en los proxies de redes privadas (nginx del frontend, Nginx Proxy Manager,
+// redes de Docker). Así req.ip es la IP real del cliente tanto si se entra por dominio
+// (2 saltos) como por puerto directo (1 salto). Con un número fijo de saltos, todos los
+// usuarios compartían la IP del proxy y el rate limit los bloqueaba a todos juntos.
+app.set("trust proxy", ["loopback", "linklocal", "uniquelocal"]);
 
 // 2. CORS
 app.use(cors({
@@ -66,8 +72,11 @@ app.use("/api/dashboard", dashboardRoutes);
 app.use("/api/usuarios", usuarioRoutes);
 app.use("/api/auditoria", auditoriaRoutes);
 app.use("/api/metricas", metricasRoutes);
+app.use("/api/portal", portalRoutes);            // lo que ve el socio
+app.use("/api/portal-admin", portalAdminRoutes); // accesos y novedades (administración)
 
-// 7. Manejo global de errores
+// 7. Rutas inexistentes y manejo global de errores
+app.use("/api", notFoundHandler);
 app.use(globalErrorHandler);
 
 // 8. Graceful shutdown
@@ -85,8 +94,39 @@ process.on("SIGINT", async () => {
     process.exit(0);
 });
 
-// 9. Servidor listo
-app.listen(config.port, "0.0.0.0", () => {
-    logger.info({ port: config.port, env: config.nodeEnv }, "🚀 argDelSud API lista");
+// 9. Servidor listo (previa verificación del esquema)
+/**
+ * El backend necesita las columnas de baja lógica (database/06_baja_logica.sql).
+ * Si faltan, es preferible no arrancar y decirlo claro en el log, antes que levantar
+ * y que Tesorería, Dashboard y Métricas fallen con un error genérico.
+ */
+async function verificarEsquema(): Promise<void> {
+    const prisma = (await import("./prismaClient")).default;
+    let presentes: { table_name: string; column_name: string }[];
+    try {
+        presentes = await prisma.$queryRaw`
+            SELECT table_name, column_name
+            FROM information_schema.columns
+            WHERE table_schema = 'argentinos_del_sud'
+              AND ((table_name = 'pagos' AND column_name = 'anulado')
+                OR (table_name = 'taller_dias' AND column_name = 'activo'))`;
+    } catch (err) {
+        // Base caída o sin permisos de lectura del catálogo: no se bloquea el arranque por esto
+        logger.warn({ err }, "No se pudo verificar el esquema de la base");
+        return;
+    }
+
+    if (presentes.length < 2) {
+        const mensaje = "Falta actualizar la base de datos: ejecutá database/06_baja_logica.sql (agrega pagos.anulado y taller_dias.activo) y volvé a iniciar el backend.";
+        logger.fatal(mensaje);
+        console.error(`\n❌ ${mensaje}\n`);
+        process.exit(1);
+    }
+}
+
+verificarEsquema().then(() => {
+    app.listen(config.port, "0.0.0.0", () => {
+        logger.info({ port: config.port, env: config.nodeEnv }, "🚀 argDelSud API lista");
+    });
 });
 

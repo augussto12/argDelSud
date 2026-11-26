@@ -15,8 +15,10 @@ import {
   X,
   ScrollText,
   BarChart3,
+  Smartphone,
 } from 'lucide-react';
 import escudo from '../../../assets/argdelsur.png';
+import type { User } from '../../types';
 
 interface NavItem {
   to: string;
@@ -34,6 +36,7 @@ const allNavItems: NavItem[] = [
   { to: '/tesoreria', label: 'Tesorería', icon: DollarSign, roles: ['superadmin', 'admin'] },
   { to: '/becas', label: 'Becas', icon: Award, roles: ['superadmin', 'admin'] },
   { to: '/metricas', label: 'Métricas', icon: BarChart3, roles: ['superadmin', 'admin'] },
+  { to: '/portal-admin', label: 'Portal del Socio', icon: Smartphone, roles: ['superadmin', 'admin'] },
   { to: '/auditoria', label: 'Auditoría', icon: ScrollText, roles: ['superadmin'] },
   { to: '/usuarios', label: 'Usuarios', icon: Shield, roles: ['superadmin'] },
 ];
@@ -100,8 +103,9 @@ export default function Sidebar() {
               </div>
             )}
           </div>
-          <button onClick={toggleSidebar}
-            className="ml-auto w-7 h-7 flex items-center justify-center rounded-lg text-white/30 hover:text-white/60 hover:bg-white/5 transition-colors cursor-pointer">
+          <button onClick={toggleSidebar} aria-label={sidebarOpen ? 'Contraer menú' : 'Expandir menú'}
+            title={sidebarOpen ? 'Contraer menú' : 'Expandir menú'}
+            className={`w-7 h-7 flex items-center justify-center rounded-lg text-white/30 hover:text-white/60 hover:bg-white/5 transition-colors cursor-pointer shrink-0 ${sidebarOpen ? 'ml-auto' : 'absolute -right-3 top-[18px] bg-primary-500 border border-white/10 shadow-md text-white/60'}`}>
             <ChevronLeft size={16} className={`transition-transform duration-300 ${!sidebarOpen ? 'rotate-180' : ''}`} />
           </button>
         </div>
@@ -123,6 +127,8 @@ function NavList({ items, expanded, location, onNavClick }: { items: NavItem[]; 
         const isActive = location.pathname === to || (to !== '/' && location.pathname.startsWith(to));
         return (
           <NavLink key={to} to={to} onClick={onNavClick}
+            title={expanded ? undefined : label}
+            aria-label={label}
             className={`
               relative flex items-center gap-3 rounded-xl transition-all duration-200
               ${expanded ? 'px-3 py-2.5' : 'justify-center py-2.5 px-0'}
@@ -144,7 +150,7 @@ function NavList({ items, expanded, location, onNavClick }: { items: NavItem[]; 
 }
 
 /* ─── Shared User Section ─── */
-function UserSection({ expanded, user, logout }: { expanded: boolean; user: any; logout: () => void }) {
+function UserSection({ expanded, user, logout }: { expanded: boolean; user: User | null; logout: () => void }) {
   return (
     <div className="p-3 border-t border-white/[0.08] shrink-0">
       {expanded && user && (
@@ -158,8 +164,8 @@ function UserSection({ expanded, user, logout }: { expanded: boolean; user: any;
           </div>
         </div>
       )}
-      <button onClick={logout}
-        className={`w-full flex items-center gap-2 rounded-xl py-2 text-danger-400/60 hover:text-danger-400 hover:bg-danger-500/10 transition-colors cursor-pointer text-sm ${expanded ? 'px-3' : 'justify-center'}`}>
+      <button onClick={logout} title={expanded ? undefined : 'Cerrar sesión'} aria-label="Cerrar sesión"
+        className={`w-full flex items-center gap-2 rounded-xl py-2 text-danger-400/70 hover:text-danger-400 hover:bg-danger-500/10 transition-colors cursor-pointer text-sm ${expanded ? 'px-3' : 'justify-center'}`}>
         <LogOut size={16} />
         {expanded && <span className="font-medium">Cerrar Sesión</span>}
       </button>

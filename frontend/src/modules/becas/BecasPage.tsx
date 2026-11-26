@@ -1,40 +1,46 @@
-import { GraduationCap, Plus, Pencil, XCircle, ChevronDown } from 'lucide-react';
+import { Award, Plus, Pencil, XCircle, ChevronDown } from 'lucide-react';
 import Spinner from '../../shared/components/Spinner';
 import TableLoader from '../../shared/components/TableLoader';
 import TablePagination from '../../shared/components/TablePagination';
 import { useBecas } from './hooks/useBecas';
 import BecaFormModal from './components/BecaFormModal';
+import { fmtFecha, hoyISO } from '../../shared/utils/format';
+import type { Beca } from './hooks/useBecas';
+
+/** Una beca activa puede estar vigente, todavía no haber empezado o ya haber vencido. */
+function estadoBeca(beca: Beca) {
+  const hoy = hoyISO();
+  const [texto, estilo] = !beca.activa ? ['Inactiva', 'chip']
+    : beca.fecha_fin.substring(0, 10) < hoy ? ['Vencida', 'bg-warning-100 text-warning-700']
+    : beca.fecha_inicio.substring(0, 10) > hoy ? ['Programada', 'bg-accent-100 text-accent-700']
+    : ['Vigente', 'bg-success-100 text-success-700'];
+  return <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold ${estilo}`}>{texto}</span>;
+}
 
 export default function BecasPage() {
   const b = useBecas();
 
   return (
     <div className="animate-fadeIn">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-8">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-bold text-heading">Becas</h1>
-          <p className="text-muted text-sm mt-1">Gestión de descuentos y becas por inscripción</p>
+          <h1 className="text-2xl font-bold text-heading">Becas</h1>
+          <p className="text-muted text-sm mt-0.5">Gestión de descuentos y becas por inscripción</p>
         </div>
         <button onClick={b.openCreate}
-          className="inline-flex items-center gap-2 px-5 py-2.5 bg-gradient-to-r from-accent-500 to-accent-400 hover:from-accent-600 hover:to-accent-500 text-white font-semibold rounded-xl shadow-lg shadow-accent-500/20 transition-all hover:-translate-y-0.5 cursor-pointer text-sm">
+          className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-gradient-to-r from-accent-500 to-accent-400 hover:from-accent-600 hover:to-accent-500 text-white font-semibold rounded-xl shadow-lg shadow-accent-500/20 transition-all hover:-translate-y-0.5 cursor-pointer text-sm">
           <Plus className="w-4 h-4" />
           Nueva Beca
         </button>
       </div>
 
-      {b.mensaje && (
-        <div className="mb-4 p-3 rounded-xl bg-card border border-card text-sm font-medium text-body animate-slideUp cursor-pointer" onClick={() => b.setMensaje('')}>
-          {b.mensaje}
-        </div>
-      )}
-
       {/* Filtro estado */}
       <div className="bg-card border border-card rounded-xl p-4 mb-6 flex gap-3 items-end">
         <div className="w-36">
-          <label className="block text-xs font-bold text-muted uppercase tracking-wider mb-1.5">Estado</label>
+          <label htmlFor="becas-estado" className="block text-xs font-bold text-muted uppercase tracking-wider mb-1.5">Estado</label>
           <div className="relative">
-            <select value={b.filtroActiva} onChange={e => b.setFiltroActiva(e.target.value)}
-              className="w-full py-2.5 pl-3 pr-8 rounded-lg border border-card bg-card text-body text-sm font-medium appearance-none cursor-pointer">
+            <select id="becas-estado" value={b.filtroActiva} onChange={e => b.setFiltroActiva(e.target.value)}
+              className="w-full py-2.5 pl-3 pr-8 rounded-lg border border-input bg-input text-body text-sm font-medium appearance-none cursor-pointer">
               <option value="">Todas</option>
               <option value="true">Activas</option>
               <option value="false">Inactivas</option>
@@ -50,8 +56,8 @@ export default function BecasPage() {
           <Spinner text="Cargando becas..." />
         ) : b.becas.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-16 text-muted">
-            <GraduationCap size={32} className="mb-2 text-secondary-200" />
-            <p>No se encontraron becas</p>
+            <Award size={32} className="mb-2 text-secondary-300" />
+            <p>{b.errorCarga || 'No se encontraron becas'}</p>
           </div>
         ) : (
           b.paginatedBecas.map(beca => (
@@ -64,12 +70,12 @@ export default function BecasPage() {
                 </div>
                 <div className="flex gap-1 shrink-0">
                   <button onClick={() => b.openEdit(beca)}
-                    className="tap-target rounded-lg hover:bg-surface transition-colors cursor-pointer" title="Editar">
+                    className="tap-target rounded-lg hover-surface transition-colors cursor-pointer" title="Editar" aria-label="Editar">
                     <Pencil className="w-4 h-4 text-muted" />
                   </button>
                   {beca.activa && (
                     <button onClick={() => b.handleDesactivar(beca.id)}
-                      className="tap-target rounded-lg hover:bg-danger-50 transition-colors cursor-pointer" title="Desactivar">
+                      className="tap-target rounded-lg hover-surface transition-colors cursor-pointer" title="Desactivar" aria-label="Desactivar">
                       <XCircle className="w-4 h-4 text-danger-500" />
                     </button>
                   )}
@@ -79,14 +85,10 @@ export default function BecasPage() {
                 <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-bold bg-accent-100 text-accent-700">
                   {parseFloat(beca.porcentaje_descuento)}%
                 </span>
-                <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold ${
-                  beca.activa ? 'bg-success-100 text-success-700' : 'bg-secondary-200 text-secondary-600'
-                }`}>
-                  {beca.activa ? 'Activa' : 'Inactiva'}
-                </span>
+                {estadoBeca(beca)}
               </div>
               <div className="flex items-center gap-3 text-xs text-muted">
-                <span>{new Date(beca.fecha_inicio).toLocaleDateString()} — {new Date(beca.fecha_fin).toLocaleDateString()}</span>
+                <span>{fmtFecha(beca.fecha_inicio)} al {fmtFecha(beca.fecha_fin)}</span>
               </div>
               {beca.motivo && <p className="text-xs text-body italic">{beca.motivo}</p>}
             </div>
@@ -116,8 +118,8 @@ export default function BecasPage() {
               ) : b.becas.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="text-center py-16">
-                    <GraduationCap className="w-12 h-12 text-secondary-300 mx-auto mb-3" />
-                    <p className="text-muted font-medium">No se encontraron becas</p>
+                    <Award className="w-12 h-12 text-secondary-300 mx-auto mb-3" />
+                    <p className="text-muted font-medium">{b.errorCarga || 'No se encontraron becas'}</p>
                   </td>
                 </tr>
               ) : (
@@ -134,24 +136,18 @@ export default function BecasPage() {
                       </span>
                     </td>
                     <td className="px-4 py-3 text-body text-sm">{beca.motivo || '—'}</td>
-                    <td className="px-4 py-3 text-center text-sm text-body">{new Date(beca.fecha_inicio).toLocaleDateString()}</td>
-                    <td className="px-4 py-3 text-center text-sm text-body">{new Date(beca.fecha_fin).toLocaleDateString()}</td>
-                    <td className="px-4 py-3 text-center">
-                      <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold ${
-                        beca.activa ? 'bg-success-100 text-success-700' : 'bg-secondary-200 text-secondary-600'
-                      }`}>
-                        {beca.activa ? 'Activa' : 'Inactiva'}
-                      </span>
-                    </td>
+                    <td className="px-4 py-3 text-center text-sm text-body whitespace-nowrap">{fmtFecha(beca.fecha_inicio)}</td>
+                    <td className="px-4 py-3 text-center text-sm text-body whitespace-nowrap">{fmtFecha(beca.fecha_fin)}</td>
+                    <td className="px-4 py-3 text-center">{estadoBeca(beca)}</td>
                     <td className="px-4 py-3 text-right">
                       <div className="flex items-center justify-end gap-1">
                         <button onClick={() => b.openEdit(beca)}
-                          className="tap-target rounded-lg hover:bg-surface transition-colors cursor-pointer" title="Editar">
+                          className="tap-target rounded-lg hover-surface transition-colors cursor-pointer" title="Editar" aria-label="Editar">
                           <Pencil className="w-4 h-4 text-muted" />
                         </button>
                         {beca.activa && (
                           <button onClick={() => b.handleDesactivar(beca.id)}
-                            className="tap-target rounded-lg hover:bg-danger-50 transition-colors cursor-pointer" title="Desactivar">
+                            className="tap-target rounded-lg hover-surface transition-colors cursor-pointer" title="Desactivar" aria-label="Desactivar">
                             <XCircle className="w-4 h-4 text-danger-500" />
                           </button>
                         )}
@@ -165,7 +161,7 @@ export default function BecasPage() {
         </div>
       </div>
 
-      <div className="bg-card border border-card rounded-xl overflow-hidden mt-3">
+      {b.becas.length > 0 && <div className="bg-card border border-card rounded-xl overflow-hidden mt-3">
         <TablePagination
           currentPage={b.page}
           totalItems={b.becas.length}
@@ -173,7 +169,7 @@ export default function BecasPage() {
           onPageChange={b.setPage}
           onPageSizeChange={b.setPageSize}
         />
-      </div>
+      </div>}
 
       {/* Modal */}
       {b.showModal && (

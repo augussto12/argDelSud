@@ -9,10 +9,12 @@ const ICON_MAP: Record<ToastType, typeof CheckCircle> = {
   info: Info,
 };
 
+// Los tonos -800 de success/danger/warning no existen en el tema: el texto heredaba el color
+// del body y en modo oscuro quedaba claro sobre fondo claro (ilegible). Se usan los -700.
 const STYLE_MAP: Record<ToastType, string> = {
-  success: 'border-success-500 bg-success-50 text-success-800',
-  error: 'border-danger-500 bg-danger-50 text-danger-800',
-  warning: 'border-warning-500 bg-warning-50 text-warning-800',
+  success: 'border-success-500 bg-success-50 text-success-700',
+  error: 'border-danger-500 bg-danger-50 text-danger-700',
+  warning: 'border-warning-500 bg-warning-50 text-warning-700',
   info: 'border-accent-500 bg-accent-50 text-accent-800',
 };
 
@@ -29,7 +31,7 @@ export default function ToastContainer() {
   if (toasts.length === 0) return null;
 
   return (
-    <div className="fixed top-4 right-4 z-[100] flex flex-col gap-2 max-w-sm w-full pointer-events-none">
+    <div className="fixed top-4 right-4 left-4 sm:left-auto z-[100] flex flex-col gap-2 sm:max-w-sm sm:w-full pointer-events-none">
       {toasts.map((toast) => {
         const Icon = ICON_MAP[toast.type];
         return (
@@ -48,6 +50,7 @@ export default function ToastContainer() {
             <button
               onClick={() => removeToast(toast.id)}
               className="shrink-0 p-0.5 rounded-md hover:bg-black/5 transition-colors cursor-pointer"
+              aria-label="Cerrar aviso"
             >
               <X className="w-4 h-4 opacity-50" />
             </button>

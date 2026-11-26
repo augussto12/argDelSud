@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useUIStore } from '../../hooks/useUIStore';
 import { useAuthStore } from '../../hooks/useAuthStore';
@@ -12,6 +13,7 @@ const routeLabels: Record<string, string> = {
   '/tesoreria': 'Tesorería',
   '/becas': 'Becas',
   '/metricas': 'Métricas',
+  '/portal-admin': 'Portal del Socio',
   '/auditoria': 'Auditoría',
   '/usuarios': 'Usuarios',
 };
@@ -23,12 +25,18 @@ export default function Header() {
 
   const currentLabel = routeLabels[location.pathname] || 'Página';
 
+  // Título de la pestaña según la sección
+  useEffect(() => {
+    document.title = `${currentLabel} · Argentinos del Sud`;
+    return () => { document.title = 'Argentinos del Sud — Gestión'; };
+  }, [currentLabel]);
+
   return (
     <header className="sticky top-0 z-20 h-16 bg-card border-b border-card flex items-center justify-between px-4 lg:px-6 shrink-0">
       {/* Left: hamburger (mobile only) + breadcrumb */}
       <div className="flex items-center gap-3 min-w-0 flex-1">
-        <button onClick={toggleMobileSidebar}
-          className="lg:hidden p-2 -ml-2 rounded-lg text-secondary-400 hover:text-secondary-700 hover:bg-secondary-100 transition-colors cursor-pointer shrink-0">
+        <button onClick={toggleMobileSidebar} aria-label="Abrir menú"
+          className="lg:hidden p-2 -ml-2 rounded-lg text-secondary-400 hover:text-secondary-500 hover-surface transition-colors cursor-pointer shrink-0">
           <Menu size={20} />
         </button>
         <div className="flex items-center gap-1.5 min-w-0">
@@ -40,8 +48,9 @@ export default function Header() {
       {/* Right: theme toggle + user */}
       <div className="flex items-center gap-2">
         <button onClick={toggleTheme}
-          className="p-2 rounded-lg text-secondary-400 hover:text-secondary-700 hover:bg-secondary-100 transition-colors cursor-pointer"
-          title={theme === 'light' ? 'Modo oscuro' : 'Modo claro'}>
+          className="p-2 rounded-lg text-secondary-400 hover:text-secondary-500 hover-surface transition-colors cursor-pointer"
+          title={theme === 'light' ? 'Modo oscuro' : 'Modo claro'}
+          aria-label={theme === 'light' ? 'Activar modo oscuro' : 'Activar modo claro'}>
           {theme === 'light' ? <Moon size={18} /> : <Sun size={18} />}
         </button>
         <div className="hidden sm:flex items-center gap-2.5 pl-3 ml-1 border-l border-card">

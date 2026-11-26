@@ -29,5 +29,8 @@ backend/prisma/migrations/
 *.log
 npm-debug.log*
 
+# ─── Notas internas (el repositorio es público) ───
+docs/msj.txt
+
 # ─── Docker volumes (si los hay locales) ───
 docker-data/

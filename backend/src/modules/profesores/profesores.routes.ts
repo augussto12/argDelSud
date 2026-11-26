@@ -2,11 +2,13 @@ import { Router } from "express";
 import { getProfesores, getProfesorById, createProfesor, updateProfesor, deleteProfesor } from "./profesores.controller";
 import { validate } from "../../shared/middlewares/validate";
 import { createProfesorSchema, updateProfesorSchema } from "./profesores.validator";
-import { authenticateToken, authorizeRole } from "../../shared/middlewares/authMiddleware";
+import { authenticateToken, authorizeRole, ROLES_STAFF } from "../../shared/middlewares/authMiddleware";
 
 const router = Router();
 
 router.use(authenticateToken);
+// Solo personal del club: los usuarios del portal (rol socio) no pueden listar profesores
+router.use(authorizeRole(ROLES_STAFF));
 
 router.get("/", getProfesores);
 router.get("/:id", getProfesorById);

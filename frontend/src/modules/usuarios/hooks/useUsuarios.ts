@@ -2,6 +2,8 @@ import { useState, useEffect, useCallback } from 'react';
 import api from '../../../shared/api/client';
 import { useToastStore } from '../../../shared/hooks/useToastStore';
 import { showConfirm } from '../../../shared/hooks/useConfirmStore';
+import { useDebounce } from '../../../shared/hooks/useDebounce';
+import { getErrorMessage, getFieldErrors } from '../../../shared/utils/apiError';
 
 export interface Usuario {
   id: number;
@@ -29,20 +31,25 @@ export function useUsuarios() {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [loadingPage, setLoadingPage] = useState(true);
-  const [mensaje, setMensaje] = useState('');
+  const [errorCarga, setErrorCarga] = useState('');
+  const debouncedSearch = useDebounce(search, 300);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
 
   const fetchUsuarios = useCallback(async () => {
+    setErrorCarga('');
     try {
-      const params: any = {};
-      if (search) params.search = search;
+      const params: Record<string, string> = {};
+      if (debouncedSearch.trim()) params.search = debouncedSearch.trim();
       const { data } = await api.get('/usuarios', { params });
       setUsuarios(data.data || []);
-    } catch { setUsuarios([]); }
+    } catch (err) {
+      setUsuarios([]);
+      setErrorCarga(getErrorMessage(err, 'No se pudieron cargar los usuarios.'));
+    }
     finally { setLoadingPage(false); }
-  }, [search]);
+  }, [debouncedSearch]);
 
   useEffect(() => { setPage(1); fetchUsuarios(); }, [fetchUsuarios]);
   useEffect(() => { api.get('/usuarios/roles').then(r => setRoles(r.data.data || [])).catch(() => {}); }, []);
@@ -51,7 +58,9 @@ export function useUsuarios() {
 
   const openCreate = () => {
     setEditing(null);
-    setForm({ ...EMPTY_FORM, rol_id: roles[0]?.id?.toString() || '' });
+    // Por defecto el rol con menos permisos: crear un superadmin tiene que ser una decisión explícita
+    const rolPorDefecto = roles.find(r => r.nombre === 'profesor') ?? roles[roles.length - 1];
+    setForm({ ...EMPTY_FORM, rol_id: rolPorDefecto?.id?.toString() || '' });
     setShowPassword(false);
     setFieldErrors({});
     setShowModal(true);
@@ -66,11 +75,12 @@ export function useUsuarios() {
   };
 
   const handleSubmit = async () => {
+    if (loading) return;
     const errs: Record<string, string> = {};
     if (!form.nombre.trim()) errs.nombre = 'El nombre es obligatorio';
     else if (form.nombre.trim().length < 2) errs.nombre = 'Mínimo 2 caracteres';
     if (!form.email.trim()) errs.email = 'El email es obligatorio';
-    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email)) errs.email = 'Formato de email inválido';
+    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) errs.email = 'Formato de email inválido';
     if (!editing && !form.password) errs.password = 'La contraseña es obligatoria';
     else if (form.password && form.password.length < 6) errs.password = 'Mínimo 6 caracteres';
     if (!form.rol_id) errs.rol_id = 'Seleccioná un rol';
@@ -80,42 +90,47 @@ export function useUsuarios() {
     setLoading(true);
     try {
       if (editing) {
-        const payload: any = { nombre: form.nombre, email: form.email, rol_id: parseInt(form.rol_id) };
+        const payload: Record<string, string | number> = { nombre: form.nombre.trim(), email: form.email.trim(), rol_id: parseInt(form.rol_id) };
         if (form.password) payload.password = form.password;
         await api.put(`/usuarios/${editing.id}`, payload);
-        useToastStore.getState().success('Usuario actualizado exitosamente');
+        useToastStore.getState().success('Usuario actualizado');
       } else {
         await api.post('/usuarios', {
-          nombre: form.nombre, email: form.email,
+          nombre: form.nombre.trim(), email: form.email.trim(),
           password: form.password, rol_id: parseInt(form.rol_id),
         });
-        useToastStore.getState().success('Usuario creado exitosamente');
+        useToastStore.getState().success('Usuario creado', 'Ya puede ingresar con su email y contraseña.');
       }
       setShowModal(false);
       fetchUsuarios();
-    } catch (err: any) {
-      const data = err.response?.data;
-      if (data?.errors?.length) {
-        const srvErrs: Record<string, string> = {};
-        data.errors.forEach((e: any) => { srvErrs[e.campo] = e.mensaje; });
-        setFieldErrors(srvErrs);
-      } else {
-        const msg = data?.message;
-        if (msg?.includes('email')) setFieldErrors({ email: 'Ya existe un usuario con ese email.' });
-        else useToastStore.getState().error(msg || 'Error al guardar.');
-      }
+    } catch (err) {
+      const porCampo = getFieldErrors(err);
+      const status = (err as { response?: { status?: number } }).response?.status;
+      if (porCampo) setFieldErrors(porCampo);
+      else if (status === 409) setFieldErrors({ email: getErrorMessage(err) });
+      else useToastStore.getState().error('No se pudo guardar', getErrorMessage(err));
     } finally { setLoading(false); }
   };
 
-  const handleDesactivar = async (id: number) => {
-    const confirmed = await showConfirm({ title: 'Desactivar usuario', message: '¿Seguro que querés desactivar este usuario?', confirmText: 'Desactivar', variant: 'danger' });
+  const handleDesactivar = async (u: Usuario) => {
+    const confirmed = await showConfirm({ title: 'Desactivar usuario', message: `¿Seguro que querés desactivar a ${u.nombre}? No va a poder ingresar al sistema hasta que lo reactives.`, confirmText: 'Desactivar', variant: 'danger' });
     if (!confirmed) return;
     try {
-      await api.delete(`/usuarios/${id}`);
+      await api.delete(`/usuarios/${u.id}`);
       useToastStore.getState().success('Usuario desactivado');
       fetchUsuarios();
-    } catch (err: any) {
-      useToastStore.getState().error(err.response?.data?.message || 'Error al desactivar');
+    } catch (err) {
+      useToastStore.getState().error('No se pudo desactivar', getErrorMessage(err));
+    }
+  };
+
+  const handleReactivar = async (u: Usuario) => {
+    try {
+      await api.put(`/usuarios/${u.id}`, { activo: true });
+      useToastStore.getState().success('Usuario reactivado');
+      fetchUsuarios();
+    } catch (err) {
+      useToastStore.getState().error('No se pudo reactivar', getErrorMessage(err));
     }
   };
 
@@ -125,9 +140,9 @@ export function useUsuarios() {
     showModal, setShowModal,
     editing, form, setForm,
     showPassword, setShowPassword,
-    loading, loadingPage, mensaje, setMensaje,
+    loading, loadingPage, errorCarga,
     fieldErrors, setFieldErrors,
     page, setPage, pageSize, setPageSize,
-    openCreate, openEdit, handleSubmit, handleDesactivar,
+    openCreate, openEdit, handleSubmit, handleDesactivar, handleReactivar,
   };
 }

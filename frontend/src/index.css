@@ -1,6 +1,10 @@
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap');
 @import "tailwindcss";
 
+/* El modo oscuro se activa con data-theme="dark" en <html> (no con la preferencia del SO),
+   así que la variante dark: de Tailwind tiene que seguir ese atributo. */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
 /* ═══════════════════════════════════════════════════════
    Tailwind v4 Theme — Paleta semántica del club
    Para cambiar de club: solo modificar este @theme
@@ -92,6 +96,30 @@
     color: #E2E8F0;
   }
 
+  /* Controles nativos (calendario de <input type="date">, desplegables, scrollbars) en oscuro */
+  [data-theme="dark"] {
+    color-scheme: dark;
+  }
+
+  /* Foco visible y parejo en todos los campos (varios formularios no definían ninguno) */
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--color-accent-400) 55%, transparent);
+    outline-offset: 0;
+    border-color: var(--color-accent-400);
+  }
+
+  button:focus-visible,
+  a:focus-visible {
+    outline: 2px solid var(--color-accent-400);
+    outline-offset: 2px;
+  }
+
+  button:disabled {
+    cursor: not-allowed;
+  }
+
   h1, h2, h3, h4, h5, h6 {
     line-height: 1.3;
     letter-spacing: -0.01em;
@@ -118,6 +146,12 @@
   [data-theme="dark"] .hover-row:hover { background-color: #1E293B; }
   [data-theme="dark"] .bg-surface { background-color: #1E293B; }
   [data-theme="dark"] .bg-surface-alt { background-color: #162032; }
+  [data-theme="dark"] .bg-card .bg-surface { background-color: #273449; }
+  [data-theme="dark"] .hover-surface:hover { background-color: #334155; }
+  [data-theme="dark"] .stroke-track { stroke: #334155; }
+  [data-theme="dark"] .bg-track { background-color: #334155; }
+  [data-theme="dark"] .divide-card > :not(:last-child) { border-color: #334155; }
+  [data-theme="dark"] .chip { background-color: #334155; color: #CBD5E1; }
 
   /* Light defaults */
   .bg-page { background-color: #F8FAFC; }
@@ -132,6 +166,17 @@
   .hover-row:hover { background-color: #F8FAFC; }
   .bg-surface { background-color: #F1F5F9; }
   .bg-surface-alt { background-color: #F8FAFC; }
+  /* Hover neutro para botones secundarios (se ve bien en claro y en oscuro) */
+  .hover-surface:hover { background-color: #F1F5F9; }
+  /* Fondo de anillos y barras de progreso */
+  .stroke-track { stroke: #E2E8F0; }
+  .bg-track { background-color: #E2E8F0; }
+  /* Separadores de listas */
+  .divide-card > :not(:last-child) { border-bottom-width: 1px; border-color: #E2E8F0; }
+  /* Etiqueta neutra (DNI, horarios) */
+  .chip { background-color: #F1F5F9; color: #475569; }
+  /* Globito de los gráficos: siempre oscuro con texto claro */
+  .bg-tooltip { background-color: #0F172A; color: #F8FAFC; border: 1px solid #334155; }
 }
 
 /* ═══════════════════════════════════════════════════════
@@ -212,16 +257,21 @@
 
 .login-scene {
   position: relative;
-  height: 100vh;
+  /* min-height (no height fijo): en celulares apaisados o con el teclado abierto
+     el formulario tiene que poder scrollear en vez de cortarse */
+  min-height: 100vh;
+  min-height: 100dvh;
   display: flex;
   align-items: center;
   justify-content: center;
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
+  background: #001529;
 }
 
 /* ── Animated gradient background ── */
 .login-bg {
-  position: absolute;
+  position: fixed;
   inset: -40%;
   background: linear-gradient(
     135deg,
@@ -244,7 +294,8 @@
 
 /* ── Floating orbs ── */
 .login-orb {
-  position: absolute;
+  /* fixed: decoran el fondo sin generar scroll */
+  position: fixed;
   border-radius: 9999px;
   filter: blur(80px);
   opacity: 0.35;
@@ -393,6 +444,18 @@
   border-radius: 9999px;
   background: #ef4444;
   flex-shrink: 0;
+}
+
+/* ── Aviso (sesión vencida) ── */
+.login-notice {
+  padding: 0.7rem 1rem;
+  border-radius: 0.75rem;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  color: #92731c;
+  font-size: 0.8rem;
+  font-weight: 500;
+  margin-bottom: 1rem;
 }
 
 /* ── Form ── */

@@ -37,6 +37,9 @@ model Usuario {
   asistencias Asistencia[] @relation("marcada_por")
   auditLogs   AuditLog[]
   pagos       Pago[]       @relation("registrado_por")
+  pagosAnulados Pago[]     @relation("anulado_por")
+  alumnosPortal UsuarioAlumno[]
+  novedades     Novedad[]
   rol         Rol          @relation(fields: [rol_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
   @@map("usuarios")
@@ -58,6 +61,7 @@ model Alumno {
   creado_at        DateTime      @default(now()) @db.Timestamp(6)
   asistencias      Asistencia[]
   inscripciones    Inscripcion[]
+  accesosPortal    UsuarioAlumno[]
 
   @@index([activo], map: "idx_alumnos_activo")
   @@index([apellido], map: "idx_alumnos_apellido")
@@ -110,6 +114,8 @@ model TallerDia {
   dia_id      Int
   hora_inicio DateTime @db.Time(6)
   hora_fin    DateTime @db.Time(6)
+  // Baja lógica: al quitar un día del taller no se borra la fila, se desactiva
+  activo      Boolean  @default(true)
   dia         Dia      @relation(fields: [dia_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
   taller      Taller   @relation(fields: [taller_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
@@ -183,8 +189,13 @@ model Pago {
   observaciones     String?
   registrado_por_id Int
   creado_at         DateTime @default(now()) @db.Timestamp(6)
+  // Baja lógica: un pago mal cargado se anula (queda el registro, quién y cuándo), nunca se borra
+  anulado           Boolean   @default(false)
+  anulado_at        DateTime? @db.Timestamp(6)
+  anulado_por_id    Int?
   cuota             Cuota    @relation(fields: [cuota_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
   registrado_por    Usuario  @relation("registrado_por", fields: [registrado_por_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  anulado_por       Usuario? @relation("anulado_por", fields: [anulado_por_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
   @@index([cuota_id], map: "idx_pagos_cuota")
   @@map("pagos")
@@ -224,5 +235,39 @@ model AuditLog {
   @@index([usuario_id], map: "idx_audit_logs_usuario")
   @@index([entidad], map: "idx_audit_logs_entidad")
   @@map("audit_logs")
+  @@schema("argentinos_del_sud")
+}
+
+// ─── Portal del socio ───────────────────────────────────────
+// Un usuario con rol "socio" (madre, padre, tutor o socio adulto) ve en el portal
+// a los alumnos que tiene vinculados acá: es el grupo familiar en su forma mínima.
+// Baja lógica: quitar un vínculo lo desactiva, no lo borra.
+model UsuarioAlumno {
+  usuario_id Int
+  alumno_id  Int
+  activo     Boolean  @default(true)
+  creado_at  DateTime @default(now()) @db.Timestamp(6)
+  usuario    Usuario  @relation(fields: [usuario_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  alumno     Alumno   @relation(fields: [alumno_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@id([usuario_id, alumno_id])
+  @@index([alumno_id], map: "idx_usuario_alumnos_alumno")
+  @@map("usuario_alumnos")
+  @@schema("argentinos_del_sud")
+}
+
+// Novedades y comunicados del club que se muestran en el portal.
+// Baja lógica: "activo = false" la despublica.
+model Novedad {
+  id            Int      @id @default(autoincrement())
+  titulo        String   @db.VarChar(150)
+  contenido     String
+  activo        Boolean  @default(true)
+  creado_por_id Int?
+  creado_at     DateTime @default(now()) @db.Timestamp(6)
+  creado_por    Usuario? @relation(fields: [creado_por_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([activo, creado_at], map: "idx_novedades_activas")
+  @@map("novedades")
   @@schema("argentinos_del_sud")
 }

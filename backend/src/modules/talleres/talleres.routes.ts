@@ -5,11 +5,13 @@ import {
 } from "./talleres.controller";
 import { validate } from "../../shared/middlewares/validate";
 import { createTallerSchema, updateTallerSchema, inscribirAlumnoSchema } from "./talleres.validator";
-import { authenticateToken, authorizeRole } from "../../shared/middlewares/authMiddleware";
+import { authenticateToken, authorizeRole, ROLES_STAFF } from "../../shared/middlewares/authMiddleware";
 
 const router = Router();
 
 router.use(authenticateToken);
+// Solo personal del club: los usuarios del portal (rol socio) no pueden listar talleres
+router.use(authorizeRole(ROLES_STAFF));
 
 // Días (catálogo)
 router.get("/dias", getDias);

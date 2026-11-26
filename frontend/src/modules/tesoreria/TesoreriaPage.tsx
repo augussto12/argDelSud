@@ -13,7 +13,6 @@ import type { Tab, Cuota } from './types';
 
 export default function TesoreriaPage() {
   const [activeTab, setActiveTab] = useState<Tab>('cuotas');
-  const [mensaje, setMensaje] = useState('');
 
   // Modal state
   const [showPagoModal, setShowPagoModal] = useState(false);
@@ -25,48 +24,55 @@ export default function TesoreriaPage() {
   const deudoresHook = useTesoreriaDeudores();
   const cuentaHook = useTesoreriaCuenta();
 
-  // Fetch on tab change
+  const { fetchCuotas, setPage: setPageCuotas } = cuotasHook;
+  const { fetchDeudores, setPage: setPageDeudores } = deudoresHook;
+
+  // Fetch al entrar a cada pestaña y cuando cambian sus filtros
   useEffect(() => {
-    if (activeTab === 'cuotas') { cuotasHook.setPage(1); cuotasHook.fetchCuotas(); }
-  }, [cuotasHook.fetchCuotas, activeTab]);
+    if (activeTab === 'cuotas') { setPageCuotas(1); fetchCuotas(); }
+  }, [fetchCuotas, setPageCuotas, activeTab]);
 
   useEffect(() => {
-    if (activeTab === 'deudores') { deudoresHook.setPage(1); deudoresHook.fetchDeudores(); }
-  }, [deudoresHook.fetchDeudores, activeTab]);
+    if (activeTab === 'deudores') { setPageDeudores(1); fetchDeudores(); }
+  }, [fetchDeudores, setPageDeudores, activeTab]);
 
-  const tabs: { key: Tab; label: string; icon: typeof DollarSign }[] = [
-    { key: 'cuotas', label: 'Cuotas del Mes', icon: DollarSign },
-    { key: 'deudores', label: 'Deudores', icon: AlertTriangle },
-    { key: 'cuenta', label: 'Cuenta Alumno', icon: User },
+  /** Después de cualquier movimiento de plata, refrescar lo que esté a la vista. */
+  const refrescarTodo = () => {
+    cuentaHook.refrescar();
+    if (activeTab === 'deudores') fetchDeudores();
+  };
+
+  const abrirPago = (c: Cuota) => { setSelectedCuota(c); setShowDetalle(false); setShowPagoModal(true); };
+  const abrirDetalle = (c: Cuota) => { setSelectedCuota(c); setShowPagoModal(false); setShowDetalle(true); };
+
+  const tabs: { key: Tab; label: string; corto: string; icon: typeof DollarSign }[] = [
+    { key: 'cuotas', label: 'Cuotas del Mes', corto: 'Cuotas', icon: DollarSign },
+    { key: 'deudores', label: 'Deudores', corto: 'Deudores', icon: AlertTriangle },
+    { key: 'cuenta', label: 'Cuenta Alumno', corto: 'Cuenta', icon: User },
   ];
 
   if (cuotasHook.loadingPage) return <PageLoader text="Cargando tesorería..." />;
 
   return (
     <div className="animate-fadeIn">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-8">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-bold text-heading">Tesorería</h1>
-          <p className="text-muted text-sm mt-1">Gestión de cuotas, pagos y deudas</p>
+          <h1 className="text-2xl font-bold text-heading">Tesorería</h1>
+          <p className="text-muted text-sm mt-0.5">Gestión de cuotas, pagos y deudas</p>
         </div>
       </div>
 
-      {mensaje && (
-        <div className="mb-4 p-3 rounded-xl bg-card border border-card text-sm font-medium text-body animate-slideUp cursor-pointer" onClick={() => setMensaje('')}>
-          {mensaje}
-        </div>
-      )}
-
       {/* ═══ Tabs ═══ */}
-      <div className="flex gap-1 bg-card border border-card rounded-xl p-1 mb-6">
+      <div className="flex gap-1 bg-card border border-card rounded-xl p-1 mb-6" role="tablist">
         {tabs.map(t => (
-          <button key={t.key} onClick={() => setActiveTab(t.key)}
+          <button key={t.key} onClick={() => setActiveTab(t.key)} role="tab" aria-selected={activeTab === t.key}
             className={`flex-1 flex items-center justify-center gap-2 py-2.5 rounded-lg text-sm font-semibold transition-all cursor-pointer min-h-[44px] ${activeTab === t.key
                 ? 'bg-accent-500 text-white shadow-md shadow-accent-500/20'
-                : 'text-muted hover:text-body hover:bg-surface'
+                : 'text-muted hover:text-body hover-surface'
               }`}>
-            <t.icon className="w-4 h-4" />
+            <t.icon className="w-4 h-4 shrink-0" />
             <span className="hidden sm:inline">{t.label}</span>
+            <span className="sm:hidden">{t.corto}</span>
           </button>
         ))}
       </div>
@@ -76,8 +82,8 @@ export default function TesoreriaPage() {
         <CuotasTab
           {...cuotasHook}
           onGenerarMasivo={cuotasHook.handleGenerarMasivo}
-          onOpenPago={c => { setSelectedCuota(c); setShowPagoModal(true); }}
-          onOpenDetalle={c => { setSelectedCuota(c); setShowDetalle(true); }}
+          onOpenPago={abrirPago}
+          onOpenDetalle={abrirDetalle}
           onAnular={cuotasHook.handleAnularCuota}
         />
       )}
@@ -86,19 +92,17 @@ export default function TesoreriaPage() {
         <DeudoresTab
           {...deudoresHook}
           talleres={cuotasHook.talleres}
-          onViewCuenta={id => { cuentaHook.setSelectedAlumnoId(id); setActiveTab('cuenta'); }}
+          onViewCuenta={id => { cuentaHook.selectAlumno(id); setActiveTab('cuenta'); }}
         />
       )}
 
       {activeTab === 'cuenta' && (
         <CuentaAlumnoTab
-          searchAlumno={cuentaHook.searchAlumno}
-          setSearchAlumno={cuentaHook.setSearchAlumno}
-          alumnosResults={cuentaHook.alumnosResults}
-          cuentaData={cuentaHook.cuentaData}
-          selectedAlumnoId={cuentaHook.selectedAlumnoId}
+          {...cuentaHook}
           onSelectAlumno={cuentaHook.selectAlumno}
           onClearAlumno={cuentaHook.clearAlumno}
+          onOpenPago={abrirPago}
+          onOpenDetalle={abrirDetalle}
         />
       )}
 
@@ -108,11 +112,9 @@ export default function TesoreriaPage() {
           cuota={selectedCuota}
           loading={cuotasHook.loadingAction}
           onClose={() => setShowPagoModal(false)}
-          onSubmit={(cuotaId, form, onSuccess) => {
-            cuotasHook.handleRegistrarPago(cuotaId, form, () => {
-              onSuccess();
-              if (cuentaHook.selectedAlumnoId) cuentaHook.fetchCuenta(cuentaHook.selectedAlumnoId);
-            });
+          onSubmit={async (cuotaId, form) => {
+            const ok = await cuotasHook.handleRegistrarPago(cuotaId, form);
+            if (ok) { setShowPagoModal(false); refrescarTodo(); }
           }}
         />
       )}
@@ -121,6 +123,11 @@ export default function TesoreriaPage() {
         <DetalleCuotaModal
           cuota={selectedCuota}
           onClose={() => setShowDetalle(false)}
+          onPagar={() => abrirPago(selectedCuota)}
+          onAnularPago={async (pagoId) => {
+            const ok = await cuotasHook.handleAnularPago(pagoId);
+            if (ok) { setShowDetalle(false); refrescarTodo(); }
+          }}
         />
       )}
     </div>

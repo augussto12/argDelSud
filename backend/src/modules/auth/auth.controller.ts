@@ -3,27 +3,28 @@ import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
 import prisma from "../../prismaClient";
 import { AuthRequest } from "../../shared/middlewares/authMiddleware";
-import logger from "../../shared/utils/logger";
 import { auditLog } from "../../shared/utils/auditLog";
 import { config } from "../../shared/config/app.config";
+import { handleError } from "../../shared/utils/httpError";
 
 export const login = async (req: AuthRequest, res: Response): Promise<void> => {
     try {
         const { email, password } = req.body;
 
-        const usuario = await prisma.usuario.findUnique({
-            where: { email },
+        // Búsqueda sin distinguir mayúsculas: "Admin@club.com" y "admin@club.com" son el mismo usuario
+        const usuario = await prisma.usuario.findFirst({
+            where: { email: { equals: email, mode: "insensitive" } },
             include: { rol: true },
         });
 
         if (!usuario || !usuario.activo) {
-            res.status(401).json({ ok: false, message: "Credenciales inválidas." });
+            res.status(401).json({ ok: false, message: "Email o contraseña incorrectos." });
             return;
         }
 
         const passwordMatch = await bcrypt.compare(password, usuario.password);
         if (!passwordMatch) {
-            res.status(401).json({ ok: false, message: "Credenciales inválidas." });
+            res.status(401).json({ ok: false, message: "Email o contraseña incorrectos." });
             return;
         }
 
@@ -48,8 +49,7 @@ export const login = async (req: AuthRequest, res: Response): Promise<void> => {
             },
         });
     } catch (err) {
-        logger.error({ err }, "Error en login");
-        res.status(500).json({ ok: false, message: "Error interno del servidor." });
+        handleError(res, err, "Error en login");
     }
 };
 
@@ -66,7 +66,7 @@ export const me = async (req: AuthRequest, res: Response): Promise<void> => {
         });
 
         if (!usuario || !usuario.activo) {
-            res.status(404).json({ ok: false, message: "Usuario no encontrado." });
+            res.status(401).json({ ok: false, message: "Usuario desactivado." });
             return;
         }
 
@@ -80,8 +80,6 @@ export const me = async (req: AuthRequest, res: Response): Promise<void> => {
             },
         });
     } catch (err) {
-        logger.error({ err }, "Error en /me");
-        res.status(500).json({ ok: false, message: "Error interno del servidor." });
+        handleError(res, err, "Error en /me");
     }
 };
-

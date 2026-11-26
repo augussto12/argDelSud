@@ -1,16 +1,19 @@
 import { useState } from 'react';
 import { Navigate } from 'react-router-dom';
-import { useAuthStore } from '../../shared/hooks/useAuthStore';
+import { useAuthStore, homeDelRol } from '../../shared/hooks/useAuthStore';
 import { Mail, Lock, Eye, EyeOff, ChevronRight } from 'lucide-react';
 import escudo from '../../assets/argdelsur.png';
 
 export default function LoginPage() {
-  const { login, isLoading, error, user } = useAuthStore();
+  const { login, isLoading, error, aviso, user, token, estado } = useAuthStore();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
 
-  if (user) return <Navigate to="/" replace />;
+  // Cada rol entra a su pantalla: admin al Dashboard, profesor a pasar lista
+  if (user) return <Navigate to={homeDelRol(user.rol)} replace />;
+  // Hay una sesión guardada que todavía se está verificando: la resuelve la ruta protegida
+  if (token && estado !== 'lista') return <Navigate to="/" replace />;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -46,9 +49,14 @@ export default function LoginPage() {
             <p className="login-card-desc">Ingresá tus credenciales para continuar</p>
           </div>
 
+          {/* Aviso (ej: la sesión venció) */}
+          {aviso && !error && (
+            <div className="login-notice" role="status">{aviso}</div>
+          )}
+
           {/* Error */}
           {error && (
-            <div className="login-error">
+            <div className="login-error" role="alert">
               <span className="login-error-dot" />
               {error}
             </div>
@@ -66,6 +74,8 @@ export default function LoginPage() {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="nombre@argdelsud.com"
+                  autoComplete="username"
+                  autoFocus
                   required
                   className="login-input"
                 />
@@ -83,6 +93,7 @@ export default function LoginPage() {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••"
+                  autoComplete="current-password"
                   required
                   className="login-input login-input--password"
                 />
@@ -90,6 +101,7 @@ export default function LoginPage() {
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
                   className="login-eye-btn"
+                  aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
                 >
                   {showPassword ? <EyeOff className="h-[18px] w-[18px]" /> : <Eye className="h-[18px] w-[18px]" />}
                 </button>
@@ -115,7 +127,7 @@ export default function LoginPage() {
                 ) : (
                   <>
                     <span>Ingresar al Sistema</span>
-                    <ChevronRight className="w-5 h-5 opacity-70 group-hover:translate-x-1 transition-transform" />
+                    <ChevronRight className="w-5 h-5 opacity-70" />
                   </>
                 )}
               </button>

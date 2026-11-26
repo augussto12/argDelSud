@@ -1,12 +1,13 @@
 import { z } from "zod";
+import { dni, emailOpcional, textoOpcional, textoRequerido } from "../../shared/utils/zodHelpers";
 
 export const createProfesorSchema = z.object({
-    nombre: z.string().min(2).max(100),
-    apellido: z.string().min(2).max(100),
-    dni: z.string().min(7).max(20),
-    especialidad: z.string().max(100).optional().nullable(),
-    telefono: z.string().max(20).optional().nullable(),
-    email: z.string().email().optional().nullable(),
+    nombre: textoRequerido(2, 100, "El nombre es requerido"),
+    apellido: textoRequerido(2, 100, "El apellido es requerido"),
+    dni,
+    especialidad: textoOpcional(100),
+    telefono: textoOpcional(20),
+    email: emailOpcional,
 });
 
 export const updateProfesorSchema = createProfesorSchema.partial().extend({

@@ -11,7 +11,10 @@ database/
 ├── 01_tables.sql       ← Todas las tablas en orden de dependencias
 ├── 02_indexes.sql      ← Índices de performance
 ├── 03_seed.sql         ← Datos iniciales (días, roles, admin)
-├── 04_seed_demo.sql    ← Datos de prueba (alumnos, profesores, talleres...)
+├── 04_seed_demo.sql    ← Datos de prueba mínimos (10 alumnos, 1 mes de cuotas)
+├── 05_audit_logs.sql   ← Tabla de auditoría (obligatoria: el backend la usa)
+├── 06_baja_logica.sql  ← Columnas de baja lógica en pagos y horarios (para bases ya creadas)
+├── 07_portal_socio.sql ← Portal del socio: rol "socio", accesos de familias y novedades
 └── 99_drop_all.sql     ← ⚠️ Elimina todo (solo en dev)
 ```
 
@@ -22,13 +25,46 @@ database/
 psql -U user -d mydb -f database/00_schema.sql
 psql -U user -d mydb -f database/01_tables.sql
 psql -U user -d mydb -f database/02_indexes.sql
+psql -U user -d mydb -f database/05_audit_logs.sql
+psql -U user -d mydb -f database/07_portal_socio.sql
 psql -U user -d mydb -f database/03_seed.sql
 ```
+
+### Actualizar una base que ya existe
+
+Si la base se creó antes de la baja lógica de pagos y horarios, hay que correr esto **antes** de deployar el backend
+(si falta, el backend no arranca y lo avisa en el log). No modifica datos y se puede repetir sin problema.
+
+```bash
+psql -U user -d mydb -f database/06_baja_logica.sql
+psql -U user -d mydb -f database/07_portal_socio.sql
+```
+
+- **06** es obligatorio: sin él el backend no arranca.
+- **07** habilita el Portal del Socio. Si no se corre, el resto del sistema funciona igual y el portal avisa que falta.
+  Si la aplicación se conecta con un usuario que no es el dueño de las tablas, descomentar los `GRANT` del final del script.
 
 ### Cargar datos de prueba (opcional)
 ```bash
 psql -U user -d mydb -f database/04_seed_demo.sql
 ```
+
+### Cargar la demo completa para presentaciones (recomendado)
+
+Genera 60 alumnos, 8 talleres, 9 meses de cuotas y pagos y 5 semanas de asistencia,
+todo con fechas relativas a hoy (el Dashboard y las Métricas se ven con datos reales).
+
+```bash
+cd backend
+npm run seed:demo                          # solo si la base no tiene alumnos
+npm run seed:demo -- --reset=<nombre_db>   # ⚠️ borra alumnos/talleres/cuotas/pagos y recarga
+npm run seed:demo -- --reset=<nombre_db> --portal-password=<clave>   # además crea un acceso de demo al portal
+```
+
+Con `--portal-password` se crea el usuario `familia.demo@argdelsud.com` (con la clave que elijas) vinculado a dos hermanos,
+para mostrar el Portal del Socio. Sin ese parámetro no se crea ningún usuario.
+
+No toca usuarios, roles ni días. El `--reset` exige escribir el nombre de la base para evitar accidentes.
 
 ### Borrar todo y empezar de cero (⚠️ DESTRUCTIVO)
 ```bash
@@ -41,3 +77,5 @@ psql -U user -d mydb -f database/99_drop_all.sql
 - El backend usa **Prisma ORM** como fuente de verdad (`prisma/schema.prisma`)
 - Estos SQL son un espejo manual para deploy directo, portabilidad, y documentación
 - Si se modifica el schema de Prisma, hay que actualizar estos archivos también
+- El usuario inicial es `admin@argdelsud.com` / `admin123` — **cambiar la contraseña antes de dar acceso a terceros** (Usuarios → editar)
+- Fechas y horas se guardan en UTC; el backend calcula "hoy" y "el mes actual" en hora de Argentina

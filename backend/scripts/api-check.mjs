@@ -1,0 +1,341 @@
+// Chequeo de regresión de la API: ~100 pruebas sobre auth, permisos, alumnos, talleres,
+// cuotas, pagos, becas, asistencia, usuarios, métricas y portal del socio.
+//
+// ⚠️  CREA Y DESACTIVA DATOS DE PRUEBA (alumnos "Prueba", un taller "Taller Probe", un usuario
+//     probe…@test.com) y genera las cuotas del mes en curso. Correrlo SOLO contra una base de
+//     pruebas, nunca contra la del club.
+//
+// Uso (con el backend levantado y el admin por defecto admin@argdelsud.com / admin123):
+//   node scripts/api-check.mjs                          → http://localhost:3000/api
+//   node scripts/api-check.mjs http://localhost:8092/api
+//
+// Sale con código 1 si alguna prueba falla.
+const BASE = process.argv[2] || 'http://localhost:3000/api';
+const results = [];
+let token = '';
+
+async function call(method, path, body, tk = token) {
+  const res = await fetch(BASE + path, {
+    method,
+    headers: { 'Content-Type': 'application/json', ...(tk ? { Authorization: `Bearer ${tk}` } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  let json = null;
+  const text = await res.text();
+  try { json = JSON.parse(text); } catch { json = { raw: text.slice(0, 120) }; }
+  return { status: res.status, json };
+}
+
+function check(name, ok, detail) {
+  results.push({ name, ok });
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? '  → ' + detail : ''}`);
+}
+
+const now = new Date();
+const mes = now.getMonth() + 1;
+const anio = now.getFullYear();
+const uniq = String(Date.now()).slice(-7);
+
+// ─── Auth ───
+let r = await call('GET', '/health');
+check('health responde 200', r.status === 200, `status ${r.status}`);
+
+r = await call('POST', '/auth/login', { email: 'admin@argdelsud.com', password: 'admin123' }, '');
+check('login admin', r.status === 200 && !!r.json.token, `status ${r.status}`);
+token = r.json.token;
+
+r = await call('POST', '/auth/login', { email: 'Admin@ArgDelSud.com', password: 'admin123' }, '');
+check('login no distingue mayúsculas en el email', r.status === 200, `status ${r.status}`);
+
+r = await call('GET', '/alumnos', undefined, 'token.invalido.x');
+check('token inválido devuelve 401 (no 403)', r.status === 401, `status ${r.status}`);
+
+r = await call('GET', '/alumnos', undefined, '');
+check('sin token devuelve 401', r.status === 401, `status ${r.status}`);
+
+let rateOk = true;
+for (let i = 0; i < 30; i++) { const x = await call('GET', '/auth/me'); if (x.status === 429) { rateOk = false; break; } }
+check('30 refrescos de sesión seguidos no disparan rate limit', rateOk);
+
+// ─── Errores y rutas ───
+r = await call('GET', '/ruta-que-no-existe');
+check('ruta inexistente devuelve 404 JSON', r.status === 404 && r.json.ok === false, `status ${r.status} ${JSON.stringify(r.json).slice(0, 60)}`);
+
+r = await call('GET', '/alumnos/abc');
+check('ID inválido devuelve 400 (no 500)', r.status === 400, `status ${r.status}`);
+
+r = await call('GET', '/cuotas/pagos');
+check('GET /cuotas/pagos funciona (orden de rutas)', r.status === 200 && Array.isArray(r.json.data), `status ${r.status}`);
+
+r = await call('GET', '/cuotas?mes=abc');
+check('filtro numérico inválido no rompe (no 500)', r.status !== 500, `status ${r.status}`);
+
+r = await call('GET', '/auditoria?limit=abc&page=xyz');
+check('auditoría con paginación inválida no rompe', r.status === 200, `status ${r.status}`);
+
+// ─── Alumnos ───
+r = await call('POST', '/alumnos', { nombre: 'Prueba', apellido: 'Uno', dni: '9' + uniq, fecha_nacimiento: '2012-05-10' });
+check('crear alumno', r.status === 201, `status ${r.status}`);
+const alumnoA = r.json.data;
+r = await call('POST', '/alumnos', { nombre: 'Prueba', apellido: 'Dos', dni: '8' + uniq, fecha_nacimiento: '2012-05-10' });
+const alumnoB = r.json.data;
+
+r = await call('PUT', `/alumnos/${alumnoB.id}`, { dni: alumnoA.dni });
+check('editar alumno con DNI duplicado devuelve 409 (no 500)', r.status === 409, `status ${r.status} ${r.json.message}`);
+
+r = await call('POST', '/alumnos', { nombre: 'Futuro', apellido: 'Test', dni: '7' + uniq, fecha_nacimiento: '2999-01-01' });
+check('fecha de nacimiento futura se rechaza', r.status === 400, `status ${r.status}`);
+if (r.status === 201) await call('DELETE', `/alumnos/${r.json.data.id}`);
+
+r = await call('POST', '/alumnos', { nombre: 'Vacio', apellido: 'Tel', dni: '6' + uniq, fecha_nacimiento: '2012-05-10', telefono: '', nombre_tutor: '' });
+check('campos opcionales vacíos se guardan como null', r.status === 201 && r.json.data.telefono === null && r.json.data.nombre_tutor === null, `tel=${JSON.stringify(r.json.data?.telefono)}`);
+const alumnoC = r.json.data;
+
+// ─── Profesores / Talleres ───
+r = await call('POST', '/profesores', { nombre: 'Profe', apellido: 'Test', dni: '5' + uniq, email: '' });
+check('crear profesor con email vacío', r.status === 201, `status ${r.status} ${JSON.stringify(r.json).slice(0, 100)}`);
+const profe = r.json.data;
+
+const tallerBase = { nombre: 'Taller Probe ' + uniq, categoria: 'Deportes', precio_mensual: 10000, cupo_maximo: 2, profesor_id: profe?.id, fecha_inicio: `${anio}-01-01`, fecha_fin: `${anio}-12-31` };
+
+r = await call('POST', '/talleres', { ...tallerBase, dias: [{ dia_id: 1, hora_inicio: '18:00', hora_fin: '19:30' }, { dia_id: 1, hora_inicio: '10:00', hora_fin: '11:00' }] });
+check('taller con día repetido devuelve 400 (no 500)', r.status === 400, `status ${r.status}`);
+
+r = await call('POST', '/talleres', { ...tallerBase, dias: [{ dia_id: 1, hora_inicio: '19:00', hora_fin: '18:00' }] });
+check('taller con hora fin <= inicio se rechaza', r.status === 400, `status ${r.status}`);
+if (r.status === 201) await call('DELETE', `/talleres/${r.json.data.id}`);
+
+r = await call('POST', '/talleres', { ...tallerBase, fecha_inicio: `${anio}-12-31`, fecha_fin: `${anio}-01-01`, dias: [{ dia_id: 2, hora_inicio: '18:00', hora_fin: '19:00' }] });
+check('taller con fecha fin < inicio se rechaza', r.status === 400, `status ${r.status}`);
+if (r.status === 201) await call('DELETE', `/talleres/${r.json.data.id}`);
+
+r = await call('POST', '/talleres', { ...tallerBase, profesor_id: 999999, dias: [{ dia_id: 2, hora_inicio: '18:00', hora_fin: '19:00' }] });
+check('taller con profesor inexistente devuelve 400/404 (no 500)', r.status === 400 || r.status === 404, `status ${r.status}`);
+
+r = await call('POST', '/talleres', { ...tallerBase, dias: [{ dia_id: 1, hora_inicio: '18:00', hora_fin: '19:30' }] });
+check('crear taller', r.status === 201, `status ${r.status} ${JSON.stringify(r.json).slice(0, 100)}`);
+const taller = r.json.data;
+const horaGuardada = taller?.tallerDias?.[0]?.hora_inicio?.slice(11, 16);
+check('horario del taller se guarda sin corrimiento de zona horaria', horaGuardada === '18:00', `guardó ${horaGuardada}`);
+
+r = await call('PUT', `/talleres/${taller.id}`, { dias: [] });
+check('editar taller dejando 0 días se rechaza', r.status === 400, `status ${r.status}`);
+
+// ─── Inscripciones ───
+r = await call('POST', `/talleres/${taller.id}/inscribir`, { alumno_id: 999999 });
+check('inscribir alumno inexistente devuelve 404 (no 500)', r.status === 404, `status ${r.status}`);
+
+r = await call('POST', `/talleres/${taller.id}/inscribir`, { alumno_id: alumnoA.id });
+check('inscribir alumno A', r.status === 201, `status ${r.status}`);
+const inscA = r.json.data;
+r = await call('POST', `/talleres/${taller.id}/inscribir`, { alumno_id: alumnoB.id });
+check('inscribir alumno B', r.status === 201, `status ${r.status}`);
+r = await call('POST', `/talleres/${taller.id}/inscribir`, { alumno_id: alumnoC.id });
+check('cupo lleno devuelve 409', r.status === 409, `status ${r.status}`);
+
+// ─── Cuotas ───
+// Alumno B se desactiva: no debería recibir cuotas nuevas
+await call('DELETE', `/alumnos/${alumnoB.id}`);
+r = await call('POST', '/cuotas/generar-masivo', { mes, anio });
+check('generar cuotas masivo', r.status === 201, `status ${r.status} ${r.json.message}`);
+r = await call('GET', `/cuotas?taller_id=${taller.id}&mes=${mes}&anio=${anio}`);
+const cuotasTaller = r.json.data || [];
+check('alumno desactivado no recibe cuota nueva', cuotasTaller.length === 1 && cuotasTaller[0].inscripcion.alumno.id === alumnoA.id, `cuotas generadas: ${cuotasTaller.length}`);
+const cuotaA = cuotasTaller.find(c => c.inscripcion.alumno.id === alumnoA.id);
+
+r = await call('POST', '/cuotas/generar-masivo', { mes, anio });
+check('generar masivo dos veces no duplica', r.status === 201 && r.json.data.totalGeneradas === 0, `generadas ${r.json.data?.totalGeneradas}`);
+
+// Beca con aplicar a cuota actual
+r = await call('POST', '/becas', { inscripcion_id: inscA.id, porcentaje_descuento: 50, motivo: 'probe', fecha_inicio: `${anio}-01-01`, fecha_fin: `${anio}-12-31`, aplicar_cuota_actual: true });
+check('crear beca', r.status === 201, `status ${r.status}`);
+const beca = r.json.data;
+check('"aplicar a la cuota actual" realmente recalcula la cuota', r.json.cuotaActualizada === true, `cuotaActualizada=${r.json.cuotaActualizada}`);
+r = await call('GET', `/cuotas/${cuotaA.id}`);
+check('cuota quedó con 50% de descuento', Number(r.json.data.monto_final) === 5000, `monto_final=${r.json.data.monto_final}`);
+
+r = await call('POST', '/becas', { inscripcion_id: inscA.id, porcentaje_descuento: 10, fecha_inicio: `${anio}-12-31`, fecha_fin: `${anio}-01-01` });
+check('beca con fecha fin < inicio se rechaza', r.status === 400, `status ${r.status}`);
+
+// Pagos
+const saldoActual = Number((await call('GET', `/cuotas/${cuotaA.id}`)).json.data.monto_final);
+r = await call('POST', '/cuotas/pagos', { cuota_id: cuotaA.id, monto_abonado: saldoActual + 5000, metodo_pago: 'efectivo' });
+check('pago mayor al saldo se rechaza', r.status === 400, `status ${r.status} ${r.json.message || ''}`);
+if (r.status === 201) await call('DELETE', `/cuotas/pagos/${r.json.data.id}`);
+
+r = await call('POST', '/cuotas/pagos', { cuota_id: cuotaA.id, monto_abonado: 1000, metodo_pago: 'efectivo' });
+check('pago parcial', r.status === 201, `status ${r.status}`);
+const pagoParcial = r.json.data;
+
+r = await call('PATCH', `/cuotas/${cuotaA.id}/anular`);
+check('no se puede anular una cuota con pagos registrados', r.status === 400, `status ${r.status}`);
+if (r.status === 200) console.log('   (cuota quedó anulada con plata cobrada)');
+
+// Baja lógica: el pago se anula, no se borra
+r = await call('PATCH', `/cuotas/pagos/${pagoParcial.id}/anular`);
+check('anular pago', r.status === 200 && r.json.data?.anulado === true, `status ${r.status}`);
+r = await call('GET', `/cuotas/${cuotaA.id}`);
+const pagoGuardado = (r.json.data?.pagos || []).find(p => p.id === pagoParcial.id);
+check('el pago anulado sigue existiendo en la base (baja lógica)', !!pagoGuardado && pagoGuardado.anulado === true && !!pagoGuardado.anulado_at, `encontrado=${!!pagoGuardado}`);
+check('la cuota vuelve a pendiente al anular su pago', r.json.data?.estado === 'pendiente', `estado=${r.json.data?.estado}`);
+r = await call('GET', `/cuotas/cuenta/${alumnoA.id}`);
+const enCuenta = (r.json.data?.cuotas || []).find(c => c.id === cuotaA.id);
+check('el pago anulado no cuenta en el saldo', Number(enCuenta?.abonado) === 0 && Number(enCuenta?.saldo) === Number(enCuenta?.monto_final), `abonado=${enCuenta?.abonado} saldo=${enCuenta?.saldo}`);
+r = await call('PATCH', `/cuotas/pagos/${pagoParcial.id}/anular`);
+check('anular dos veces el mismo pago se rechaza', r.status === 400, `status ${r.status}`);
+r = await call('POST', '/cuotas/pagos', { cuota_id: cuotaA.id, monto_abonado: saldoActual, metodo_pago: 'transferencia' });
+check('con el pago anulado se puede cobrar el total de nuevo', r.status === 201 && r.json.cuotaPagada === true, `status ${r.status}`);
+r = await call('GET', '/cuotas/pagos');
+check('el listado de pagos no trae anulados por defecto', r.status === 200 && !(r.json.data || []).some(p => p.id === pagoParcial.id));
+
+// Baja lógica de horarios: al cambiar los días de un taller, el día quitado deja de mostrarse
+r = await call('PUT', `/talleres/${taller.id}`, { dias: [{ dia_id: 3, hora_inicio: '10:00', hora_fin: '11:00' }] });
+check('editar días del taller: queda solo el nuevo', r.status === 200 && r.json.data.tallerDias.length === 1 && r.json.data.tallerDias[0].dia_id === 3, `dias=${JSON.stringify(r.json.data?.tallerDias?.map(d => d.dia_id))}`);
+r = await call('PUT', `/talleres/${taller.id}`, { dias: [{ dia_id: 1, hora_inicio: '18:00', hora_fin: '19:30' }, { dia_id: 3, hora_inicio: '10:00', hora_fin: '11:00' }] });
+check('volver a agregar un día quitado lo reactiva', r.status === 200 && r.json.data.tallerDias.length === 2, `dias=${JSON.stringify(r.json.data?.tallerDias?.map(d => d.dia_id))}`);
+
+r = await call('GET', '/cuotas/deudores');
+const negativos = (r.json.data || []).filter(d => d.mesesAtraso < 0);
+check('deudores sin meses de atraso negativos', r.status === 200 && negativos.length === 0);
+
+// ─── Asistencia ───
+const hoyAR = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' }).format(new Date());
+r = await call('POST', '/asistencias', { taller_id: taller.id, fecha: hoyAR, asistencias: [{ alumno_id: alumnoA.id, presente: true }] });
+check('registrar asistencia', r.status === 200, `status ${r.status}`);
+r = await call('POST', '/asistencias', { taller_id: taller.id, fecha: hoyAR, asistencias: [{ alumno_id: 999999, presente: true }] });
+check('asistencia de alumno no inscripto se rechaza (no 500)', r.status === 400, `status ${r.status}`);
+r = await call('POST', '/asistencias', { taller_id: taller.id, fecha: '2999-01-01', asistencias: [{ alumno_id: alumnoA.id, presente: true }] });
+check('asistencia con fecha futura se rechaza', r.status === 400, `status ${r.status}`);
+r = await call('GET', '/dashboard/stats');
+check('dashboard cuenta la asistencia de hoy (hora Argentina)', r.status === 200 && r.json.data.asistencia_hoy >= 1, `asistencia_hoy=${r.json.data?.asistencia_hoy}`);
+
+// ─── Usuarios ───
+r = await call('GET', '/usuarios/roles');
+const roles = r.json.data || [];
+const rolProfe = roles.find(x => x.nombre === 'profesor');
+const rolSuper = roles.find(x => x.nombre === 'superadmin');
+const me = (await call('GET', '/auth/me')).json.user;
+
+r = await call('PUT', `/usuarios/${me.id}`, { activo: false });
+check('un superadmin no puede desactivarse a sí mismo vía edición', r.status === 400, `status ${r.status}`);
+if (r.status === 200) { /* revertir para no quedar afuera */ }
+
+r = await call('PUT', `/usuarios/${me.id}`, { rol_id: rolProfe.id });
+check('un superadmin no puede quitarse su propio rol', r.status === 400, `status ${r.status}`);
+if (r.status === 200) console.log('   (¡el admin se bajó el rol a profesor!)');
+
+r = await call('POST', '/usuarios', { nombre: 'Profe Probe', email: `PROBE${uniq}@Test.com`, password: 'secreto1', rol_id: rolProfe.id });
+check('crear usuario profesor', r.status === 201, `status ${r.status}`);
+const usrProfe = r.json.data;
+check('email de usuario se normaliza a minúsculas', usrProfe?.email === `probe${uniq}@test.com`, `email=${usrProfe?.email}`);
+
+r = await call('PUT', `/usuarios/${usrProfe.id}`, { rol_id: 999999 });
+check('rol inexistente devuelve 400 (no 500)', r.status === 400, `status ${r.status}`);
+
+r = await call('PUT', `/usuarios/${usrProfe.id}`, { email: 'admin@argdelsud.com' });
+check('email duplicado al editar devuelve 409 (no 500)', r.status === 409, `status ${r.status}`);
+
+// Rol profesor: permisos
+r = await call('POST', '/auth/login', { email: `probe${uniq}@test.com`, password: 'secreto1' }, '');
+const tkProfe = r.json.token;
+check('login del profesor', r.status === 200);
+r = await call('GET', '/cuotas', undefined, tkProfe);
+check('profesor NO puede ver cuotas/tesorería', r.status === 403, `status ${r.status}`);
+r = await call('GET', '/becas', undefined, tkProfe);
+check('profesor NO puede ver becas', r.status === 403, `status ${r.status}`);
+r = await call('GET', '/talleres?activo=true', undefined, tkProfe);
+check('profesor puede ver talleres', r.status === 200, `status ${r.status}`);
+
+// Cambio de rol se refleja sin re-login
+await call('PUT', `/usuarios/${usrProfe.id}`, { rol_id: rolSuper.id });
+r = await call('GET', '/usuarios', undefined, tkProfe);
+check('cambio de rol aplica al instante (sin esperar que venza el token)', r.status === 200, `status ${r.status}`);
+await call('PUT', `/usuarios/${usrProfe.id}`, { rol_id: rolProfe.id });
+
+// Usuario desactivado
+await call('DELETE', `/usuarios/${usrProfe.id}`);
+r = await call('GET', '/talleres', undefined, tkProfe);
+check('usuario desactivado pierde acceso con 401', r.status === 401, `status ${r.status}`);
+
+// ─── Portal del socio ───
+// Lo central acá es el aislamiento: un socio ve SOLO a sus alumnos y nada del sistema interno.
+const emailSocio = `socio${uniq}@test.com`;
+r = await call('POST', '/portal-admin/accesos', { nombre: 'Familia Probe', email: emailSocio, password: 'portal1', alumno_ids: [alumnoA.id] });
+check('crear acceso al portal vinculado a un alumno', r.status === 201 && r.json.data.alumnos.length === 1, `status ${r.status} ${r.json.message || ''}`);
+const acceso = r.json.data;
+
+r = await call('POST', '/portal-admin/accesos', { nombre: 'Sin alumnos', email: `vacio${uniq}@test.com`, password: 'portal1', alumno_ids: [] });
+check('un acceso sin alumnos se rechaza', r.status === 400, `status ${r.status}`);
+
+r = await call('POST', '/auth/login', { email: emailSocio, password: 'portal1' }, '');
+const tkSocio = r.json.token;
+check('login del socio', r.status === 200 && r.json.user?.rol === 'socio', `status ${r.status} rol=${r.json.user?.rol}`);
+
+r = await call('GET', '/portal/resumen', undefined, tkSocio);
+check('el socio ve solo a su alumno', r.status === 200 && r.json.data.alumnos.length === 1 && r.json.data.alumnos[0].id === alumnoA.id, `alumnos=${JSON.stringify(r.json.data?.alumnos?.map(a => a.id))}`);
+const carnetToken = r.json.data?.alumnos?.[0]?.carnetToken;
+
+for (const ruta of ['/alumnos', '/profesores', '/talleres', '/cuotas', '/cuotas/deudores', '/becas', '/usuarios', '/dashboard/stats', '/metricas', '/auditoria', `/asistencias/taller/${taller.id}?fecha=${hoyAR}`, '/portal-admin/accesos']) {
+  r = await call('GET', ruta, undefined, tkSocio);
+  check(`socio NO puede leer ${ruta.split('?')[0]}`, r.status === 403, `status ${r.status}`);
+}
+
+r = await call('GET', `/portal/alumnos/${alumnoA.id}/cuotas`, undefined, tkSocio);
+check('socio ve las cuotas de su alumno', r.status === 200 && Array.isArray(r.json.data) && r.json.data.length >= 1, `status ${r.status}`);
+r = await call('GET', `/portal/alumnos/${alumnoC.id}/cuotas`, undefined, tkSocio);
+check('socio NO ve las cuotas de un alumno ajeno (404)', r.status === 404, `status ${r.status}`);
+r = await call('GET', `/portal/alumnos/${alumnoC.id}/asistencia`, undefined, tkSocio);
+check('socio NO ve la asistencia de un alumno ajeno (404)', r.status === 404, `status ${r.status}`);
+r = await call('GET', `/portal/alumnos/${alumnoA.id}/asistencia`, undefined, tkSocio);
+check('socio ve la asistencia de su alumno', r.status === 200 && r.json.data.length >= 1, `status ${r.status}`);
+
+r = await call('GET', '/portal/resumen');
+check('un usuario interno no entra al portal del socio', r.status === 403, `status ${r.status}`);
+
+r = await call('GET', `/portal/verificar/${carnetToken}`, undefined, '');
+check('verificación pública del carnet (QR) responde sin login', r.status === 200 && r.json.data.nombre === alumnoA.nombre && r.json.data.dniFinal.length === 3 && !('dni' in r.json.data), `status ${r.status}`);
+r = await call('GET', `/portal/verificar/${alumnoC.id}.${carnetToken.split('.')[1]}`, undefined, '');
+check('un carnet con el número cambiado es inválido', r.status === 404, `status ${r.status}`);
+
+r = await call('GET', '/usuarios');
+check('los socios no aparecen entre los usuarios internos', r.status === 200 && !r.json.data.some(u => u.email === emailSocio));
+r = await call('GET', '/usuarios/roles');
+check('"socio" no es un rol asignable desde Usuarios', r.status === 200 && !r.json.data.some(x => x.nombre === 'socio'));
+
+r = await call('POST', '/portal-admin/novedades', { titulo: 'Novedad probe ' + uniq, contenido: 'Contenido de prueba' });
+check('publicar novedad', r.status === 201, `status ${r.status}`);
+const novedad = r.json.data;
+r = await call('GET', '/portal/novedades', undefined, tkSocio);
+check('el socio ve la novedad publicada', r.status === 200 && r.json.data.some(n => n.id === novedad.id));
+await call('PUT', `/portal-admin/novedades/${novedad.id}`, { activo: false });
+r = await call('GET', '/portal/novedades', undefined, tkSocio);
+check('una novedad oculta deja de verse (y no se borra)', r.status === 200 && !r.json.data.some(n => n.id === novedad.id));
+r = await call('GET', '/portal-admin/novedades');
+check('la novedad oculta sigue existiendo para administración', r.json.data.some(n => n.id === novedad.id && n.activo === false));
+
+r = await call('PUT', `/portal-admin/accesos/${acceso.id}`, { alumno_ids: [alumnoC.id] });
+check('cambiar los alumnos de un acceso', r.status === 200 && r.json.data.alumnos.length === 1 && r.json.data.alumnos[0].id === alumnoC.id, `status ${r.status}`);
+r = await call('GET', `/portal/alumnos/${alumnoA.id}/cuotas`, undefined, tkSocio);
+check('al quitarle un alumno, el socio deja de verlo al instante', r.status === 404, `status ${r.status}`);
+
+await call('PUT', `/portal-admin/accesos/${acceso.id}`, { activo: false });
+r = await call('GET', '/portal/resumen', undefined, tkSocio);
+check('acceso desactivado: el socio pierde la sesión (401)', r.status === 401, `status ${r.status}`);
+
+// ─── Métricas / dashboard ───
+r = await call('GET', '/metricas?meses=99999');
+check('métricas con meses absurdo no cuelga ni rompe', r.status === 200 && r.json.data.cashFlow.length <= 36, `status ${r.status} len=${r.json.data?.cashFlow?.length}`);
+r = await call('GET', '/dashboard/recaudacion?meses=abc');
+check('recaudación con meses inválido no rompe', r.status === 200, `status ${r.status}`);
+
+// ─── Limpieza ───
+await call('PATCH', `/becas/${beca.id}/desactivar`);
+await call('DELETE', `/talleres/${taller.id}/desinscribir/${alumnoA.id}`);
+await call('DELETE', `/talleres/${taller.id}`);
+await call('DELETE', `/alumnos/${alumnoA.id}`);
+await call('DELETE', `/alumnos/${alumnoC.id}`);
+await call('DELETE', `/profesores/${profe.id}`);
+
+const fails = results.filter(x => !x.ok);
+console.log(`\n${results.length - fails.length}/${results.length} OK — ${fails.length} fallan`);
+process.exit(fails.length ? 1 : 0);

@@ -1,17 +1,25 @@
 import { Response } from "express";
 import prisma from "../../prismaClient";
 import { AuthRequest } from "../../shared/middlewares/authMiddleware";
-import logger from "../../shared/utils/logger";
 import { auditLog } from "../../shared/utils/auditLog";
 import { parseId } from "../../shared/utils/parseId";
+import { handleError } from "../../shared/utils/httpError";
+import { parseFecha } from "../../shared/utils/fechas";
+import { queryBool, queryString } from "../../shared/utils/parseQuery";
+
+const ERRORES = {
+    notFound: "Alumno no encontrado.",
+    conflict: "Ya existe un alumno con ese DNI.",
+};
 
 export const getAlumnos = async (req: AuthRequest, res: Response): Promise<void> => {
     try {
-        const { search, activo } = req.query;
+        const search = queryString(req.query.search);
+        const activo = queryBool(req.query.activo);
 
         const where: any = {};
-        if (activo !== undefined) where.activo = activo === "true";
-        if (search && typeof search === "string") {
+        if (activo !== undefined) where.activo = activo;
+        if (search) {
             where.OR = [
                 { nombre: { contains: search, mode: "insensitive" as const } },
                 { apellido: { contains: search, mode: "insensitive" as const } },
@@ -32,8 +40,7 @@ export const getAlumnos = async (req: AuthRequest, res: Response): Promise<void>
 
         res.json({ ok: true, data: alumnos });
     } catch (err) {
-        logger.error({ err }, "Error obteniendo alumnos");
-        res.status(500).json({ ok: false, message: "Error interno del servidor." });
+        handleError(res, err, "Error obteniendo alumnos");
     }
 };
 
@@ -46,7 +53,7 @@ export const getAlumnoById = async (req: AuthRequest, res: Response): Promise<vo
                 inscripciones: {
                     include: {
                         taller: true,
-                        cuotas: { orderBy: { anio: "desc" }, take: 12 },
+                        cuotas: { orderBy: [{ anio: "desc" }, { mes: "desc" }], take: 12 },
                         becas: { where: { activa: true } },
                     },
                 },
@@ -54,23 +61,27 @@ export const getAlumnoById = async (req: AuthRequest, res: Response): Promise<vo
         });
 
         if (!alumno) {
-            res.status(404).json({ ok: false, message: "Alumno no encontrado." });
+            res.status(404).json({ ok: false, message: ERRORES.notFound });
             return;
         }
         res.json({ ok: true, data: alumno });
     } catch (err) {
-        logger.error({ err }, "Error obteniendo alumno");
-        res.status(500).json({ ok: false, message: "Error interno del servidor." });
+        handleError(res, err, "Error obteniendo alumno", ERRORES);
     }
 };
 
 export const createAlumno = async (req: AuthRequest, res: Response): Promise<void> => {
     try {
-        const data = { ...req.body, fecha_nacimiento: new Date(req.body.fecha_nacimiento) };
+        const data = { ...req.body, fecha_nacimiento: parseFecha(req.body.fecha_nacimiento)! };
 
         const existing = await prisma.alumno.findUnique({ where: { dni: data.dni } });
         if (existing) {
-            res.status(409).json({ ok: false, message: "Ya existe un alumno con ese DNI." });
+            res.status(409).json({
+                ok: false,
+                message: existing.activo
+                    ? ERRORES.conflict
+                    : "Ya existe un alumno con ese DNI, pero está desactivado. Buscalo en \"Inactivos\" y reactivalo.",
+            });
             return;
         }
 
@@ -78,42 +89,51 @@ export const createAlumno = async (req: AuthRequest, res: Response): Promise<voi
         await auditLog({ req, accion: 'crear', entidad: 'alumno', entidad_id: alumno.id, detalle: { nombre: alumno.nombre, apellido: alumno.apellido, dni: alumno.dni } });
         res.status(201).json({ ok: true, data: alumno });
     } catch (err) {
-        logger.error({ err }, "Error creando alumno");
-        res.status(500).json({ ok: false, message: "Error interno del servidor." });
+        handleError(res, err, "Error creando alumno", ERRORES);
     }
 };
 
 export const updateAlumno = async (req: AuthRequest, res: Response): Promise<void> => {
     try {
         const id = parseId(req.params.id);
-        const data = req.body;
-        if (data.fecha_nacimiento) data.fecha_nacimiento = new Date(data.fecha_nacimiento);
+        const data = { ...req.body };
+        if (data.fecha_nacimiento) data.fecha_nacimiento = parseFecha(data.fecha_nacimiento);
 
         const alumno = await prisma.alumno.update({ where: { id }, data });
-        await auditLog({ req, accion: 'editar', entidad: 'alumno', entidad_id: id, detalle: data });
+        // Si la edición lo desactiva, aplica la misma baja de inscripciones que el DELETE
+        if (req.body.activo === false) await darDeBajaInscripciones(id);
+
+        const accion = req.body.activo === true ? 'reactivar' : req.body.activo === false ? 'desactivar' : 'editar';
+        await auditLog({ req, accion, entidad: 'alumno', entidad_id: id, detalle: req.body });
         res.json({ ok: true, data: alumno });
-    } catch (err: any) {
-        if (err.code === "P2025") {
-            res.status(404).json({ ok: false, message: "Alumno no encontrado." });
-            return;
-        }
-        logger.error({ err }, "Error actualizando alumno");
-        res.status(500).json({ ok: false, message: "Error interno del servidor." });
+    } catch (err) {
+        handleError(res, err, "Error actualizando alumno", ERRORES);
     }
 };
 
+async function darDeBajaInscripciones(alumnoId: number): Promise<number> {
+    const { count } = await prisma.inscripcion.updateMany({
+        where: { alumno_id: alumnoId, activa: true },
+        data: { activa: false },
+    });
+    return count;
+}
+
+/**
+ * Baja lógica del alumno. También da de baja sus inscripciones activas: así libera
+ * cupo, deja de aparecer en las listas de asistencia y no se le generan cuotas nuevas.
+ * Las cuotas ya generadas (y su deuda) se conservan.
+ */
 export const deleteAlumno = async (req: AuthRequest, res: Response): Promise<void> => {
     try {
         const id = parseId(req.params.id);
+
         await prisma.alumno.update({ where: { id }, data: { activo: false } });
-        await auditLog({ req, accion: 'desactivar', entidad: 'alumno', entidad_id: id });
-        res.json({ ok: true, message: "Alumno desactivado." });
-    } catch (err: any) {
-        if (err.code === "P2025") {
-            res.status(404).json({ ok: false, message: "Alumno no encontrado." });
-            return;
-        }
-        logger.error({ err }, "Error eliminando alumno");
-        res.status(500).json({ ok: false, message: "Error interno del servidor." });
+        const inscripcionesBaja = await darDeBajaInscripciones(id);
+
+        await auditLog({ req, accion: 'desactivar', entidad: 'alumno', entidad_id: id, detalle: { inscripciones_dadas_de_baja: inscripcionesBaja } });
+        res.json({ ok: true, message: "Alumno desactivado.", data: { inscripcionesBaja } });
+    } catch (err) {
+        handleError(res, err, "Error desactivando alumno", ERRORES);
     }
 };

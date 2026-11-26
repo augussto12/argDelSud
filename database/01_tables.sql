@@ -83,6 +83,7 @@ CREATE TABLE IF NOT EXISTS taller_dias (
     dia_id      INT  NOT NULL REFERENCES dias(id)     ON DELETE CASCADE,
     hora_inicio TIME NOT NULL,
     hora_fin    TIME NOT NULL,
+    activo      BOOLEAN NOT NULL DEFAULT TRUE, -- baja lógica: quitar un día lo desactiva
 
     PRIMARY KEY (taller_id, dia_id)
 );
@@ -140,7 +141,11 @@ CREATE TABLE IF NOT EXISTS pagos (
     metodo_pago       VARCHAR(30)   NOT NULL, -- efectivo, transferencia, debito
     observaciones     TEXT,
     registrado_por_id INT           NOT NULL REFERENCES usuarios(id),
-    creado_at         TIMESTAMP     NOT NULL DEFAULT NOW()
+    creado_at         TIMESTAMP     NOT NULL DEFAULT NOW(),
+    -- Baja lógica: un pago mal cargado se anula, nunca se borra
+    anulado           BOOLEAN       NOT NULL DEFAULT FALSE,
+    anulado_at        TIMESTAMP,
+    anulado_por_id    INT           REFERENCES usuarios(id)
 );
 
 -- ─── Asistencias ─────────────────────────────────────

@@ -7,28 +7,29 @@ export function configureSecurity(app: Express) {
     // Helmet: headers de seguridad
     app.use(helmet());
 
-    // Rate Limiting global
+    // Rate limiting global (por IP real del cliente; ver "trust proxy" en index.ts)
     const limiter = rateLimit({
         windowMs: config.rateLimit.global.windowMs,
         max: config.rateLimit.global.max,
         standardHeaders: true,
         legacyHeaders: false,
-        message: { ok: false, message: "Demasiadas peticiones. Intentá más tarde." },
+        message: { ok: false, message: "Demasiadas peticiones. Esperá unos minutos e intentá de nuevo." },
     });
     app.use(limiter);
 
-    // Rate Limiting estricto para auth
-    const authLimiter = rateLimit({
+    // Rate limiting estricto SOLO para intentos de login fallidos.
+    // No se aplica a /auth/me (se llama en cada recarga de página) ni cuenta los logins correctos.
+    const loginLimiter = rateLimit({
         windowMs: config.rateLimit.auth.windowMs,
         max: config.rateLimit.auth.max,
         standardHeaders: true,
         legacyHeaders: false,
-        message: { ok: false, message: "Demasiados intentos de login." },
+        skipSuccessfulRequests: true,
+        message: { ok: false, message: "Demasiados intentos de inicio de sesión. Esperá unos minutos." },
     });
-    app.use("/api/auth", authLimiter);
+    app.use("/api/auth/login", loginLimiter);
 
     // NOTA: XSS sanitizer custom removido.
     // Razón: Zod valida inputs en el backend, React escapa outputs en el frontend.
     // Un sanitizer regex es fácilmente bypasseable y puede corromper datos legítimos.
 }
-

@@ -1,0 +1,127 @@
+import crypto from "crypto";
+import { Prisma } from "@prisma/client";
+import prisma from "../../prismaClient";
+import { config } from "../../shared/config/app.config";
+import { dateAHora, hoyFecha, periodoActual } from "../../shared/utils/fechas";
+import { INSCRIPCION_VIGENTE } from "../talleres/talleres.controller";
+
+const Decimal = Prisma.Decimal;
+
+// ─── Carnet digital ──────────────────────────────────────────
+// El QR del carnet lleva un token "<id>.<firma>". La firma (HMAC con el secreto del
+// servidor) impide inventar carnets de otros socios cambiando el número.
+
+const firma = (alumnoId: number) =>
+    crypto.createHmac("sha256", config.jwt.secret).update(`carnet:${alumnoId}`).digest("base64url").slice(0, 20);
+
+export const tokenDeCarnet = (alumnoId: number) => `${alumnoId}.${firma(alumnoId)}`;
+
+/** Devuelve el id del alumno si el token es auténtico; si no, null. */
+export function leerTokenDeCarnet(token: string): number | null {
+    const match = /^(\d{1,9})\.([A-Za-z0-9_-]{20})$/.exec(token);
+    if (!match) return null;
+    const alumnoId = Number(match[1]);
+    const esperada = Buffer.from(firma(alumnoId));
+    const recibida = Buffer.from(match[2]);
+    if (esperada.length !== recibida.length || !crypto.timingSafeEqual(esperada, recibida)) return null;
+    return alumnoId;
+}
+
+// ─── Qué alumnos ve cada usuario del portal ─────────────────
+
+export async function idsDeAlumnosDelUsuario(usuarioId: number): Promise<number[]> {
+    const vinculos = await prisma.usuarioAlumno.findMany({
+        where: { usuario_id: usuarioId, activo: true },
+        select: { alumno_id: true },
+    });
+    return vinculos.map((v) => v.alumno_id);
+}
+
+// ─── Estado de cuenta ────────────────────────────────────────
+
+export interface EstadoDeCuenta {
+    deuda: Prisma.Decimal;
+    cuotasPendientes: number;
+    /** Pendientes de meses anteriores al actual: son las que cuentan como atraso */
+    cuotasVencidas: number;
+    alDia: boolean;
+}
+
+type CuotaParaSaldo = { mes: number; anio: number; estado: string; monto_final: Prisma.Decimal; pagos: { monto_abonado: Prisma.Decimal }[] };
+
+export function calcularEstadoDeCuenta(cuotas: CuotaParaSaldo[]): EstadoDeCuenta {
+    const { mes, anio } = periodoActual();
+    let deuda = new Decimal(0);
+    let cuotasPendientes = 0;
+    let cuotasVencidas = 0;
+
+    for (const c of cuotas) {
+        if (c.estado !== "pendiente") continue;
+        const abonado = c.pagos.reduce((s, p) => s.plus(p.monto_abonado), new Decimal(0));
+        deuda = deuda.plus(c.monto_final.minus(abonado));
+        cuotasPendientes++;
+        if (c.anio < anio || (c.anio === anio && c.mes < mes)) cuotasVencidas++;
+    }
+
+    return { deuda, cuotasPendientes, cuotasVencidas, alDia: cuotasVencidas === 0 };
+}
+
+/** Cuotas de un alumno con sus pagos vigentes (los anulados no cuentan ni se muestran). */
+export const cuotasDeAlumno = (alumnoId: number) =>
+    prisma.cuota.findMany({
+        where: { inscripcion: { alumno_id: alumnoId }, estado: { not: "anulada" } },
+        orderBy: [{ anio: "desc" }, { mes: "desc" }],
+        include: {
+            inscripcion: { select: { taller: { select: { id: true, nombre: true } } } },
+            pagos: {
+                where: { anulado: false },
+                select: { id: true, monto_abonado: true, metodo_pago: true, creado_at: true },
+                orderBy: { creado_at: "desc" },
+            },
+        },
+    });
+
+// ─── Talleres y horarios ─────────────────────────────────────
+
+export async function talleresDeAlumno(alumnoId: number) {
+    const inscripciones = await prisma.inscripcion.findMany({
+        where: { alumno_id: alumnoId, ...INSCRIPCION_VIGENTE, taller: { activo: true } },
+        include: {
+            taller: {
+                select: {
+                    id: true, nombre: true, categoria: true,
+                    profesor: { select: { nombre: true, apellido: true } },
+                    tallerDias: { where: { activo: true }, include: { dia: true }, orderBy: { dia_id: "asc" } },
+                },
+            },
+        },
+        orderBy: { taller: { nombre: "asc" } },
+    });
+
+    return inscripciones.map((i) => ({
+        id: i.taller.id,
+        nombre: i.taller.nombre,
+        categoria: i.taller.categoria,
+        profesor: `${i.taller.profesor.nombre} ${i.taller.profesor.apellido}`,
+        dias: i.taller.tallerDias.map((td) => ({
+            dia: td.dia.nombre,
+            hora_inicio: dateAHora(td.hora_inicio),
+            hora_fin: dateAHora(td.hora_fin),
+        })),
+    }));
+}
+
+// ─── Asistencia ──────────────────────────────────────────────
+
+/** Fecha de hace `dias` días (medianoche UTC), para filtrar columnas DATE. */
+export const haceDias = (dias: number) => new Date(hoyFecha().getTime() - dias * 86_400_000);
+
+export async function resumenDeAsistencia(alumnoId: number, dias: number) {
+    const registros = await prisma.asistencia.findMany({
+        where: { alumno_id: alumnoId, fecha: { gte: haceDias(dias) } },
+        select: { presente: true },
+    });
+    const total = registros.length;
+    const presentes = registros.filter((r) => r.presente).length;
+    return { total, presentes, ausentes: total - presentes, porcentaje: total > 0 ? Math.round((presentes / total) * 100) : null };
+}

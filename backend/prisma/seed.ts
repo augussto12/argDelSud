@@ -15,7 +15,7 @@ async function main() {
     }
 
     // Seed roles
-    const roles = ["superadmin", "admin", "profesor"];
+    const roles = ["superadmin", "admin", "profesor", "socio"];
     for (const nombre of roles) {
         await prisma.rol.upsert({
             where: { nombre },

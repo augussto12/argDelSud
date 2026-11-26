@@ -1,8 +1,9 @@
 import { DollarSign, ChevronDown, Zap, Eye, CreditCard, Ban } from 'lucide-react';
 import TableLoader from '../../../shared/components/TableLoader';
 import TablePagination from '../../../shared/components/TablePagination';
+import { redondear } from '../../../shared/utils/format';
 import type { Cuota, TallerOption } from '../types';
-import { MESES, fmtMoney, estadoBadge } from '../types';
+import { MESES, fmtMoney, estadoBadge, saldoDeCuota, pagosVigentes } from '../types';
 
 interface Props {
   cuotas: Cuota[];
@@ -18,6 +19,7 @@ interface Props {
   setFiltroEstado: (v: string) => void;
   loadingCuotas: boolean;
   loadingAction: boolean;
+  errorCarga: string;
   page: number;
   setPage: (v: number) => void;
   pageSize: number;
@@ -28,51 +30,66 @@ interface Props {
   onAnular: (id: number) => void;
 }
 
+const SELECT = 'w-full py-2.5 pl-3 pr-8 rounded-lg border border-input bg-input text-body text-sm font-medium appearance-none cursor-pointer';
+const LABEL = 'block text-xs font-bold text-muted uppercase tracking-wider mb-1.5';
+
 export default function CuotasTab({
   cuotas, paginatedCuotas, talleres,
   filtroTaller, setFiltroTaller,
   filtroMes, setFiltroMes,
   filtroAnio, setFiltroAnio,
   filtroEstado, setFiltroEstado,
-  loadingCuotas, loadingAction,
+  loadingCuotas, loadingAction, errorCarga,
   page, setPage, pageSize, setPageSize,
   onGenerarMasivo, onOpenPago, onOpenDetalle, onAnular,
 }: Props) {
+  // Años disponibles: desde 2 atrás hasta el próximo (un campo libre permitía escribir "2" o dejarlo vacío)
+  const anioActual = new Date().getFullYear();
+  const anios = Array.from(new Set([anioActual - 2, anioActual - 1, anioActual, anioActual + 1, filtroAnio])).sort();
+
+  // Totales del período filtrado (las anuladas no cuentan)
+  const vigentes = cuotas.filter(c => c.estado !== 'anulada');
+  const facturado = redondear(vigentes.reduce((s, c) => s + parseFloat(c.monto_final), 0));
+  const cobrado = redondear(vigentes.reduce((s, c) => s + saldoDeCuota(c).abonado, 0));
+  const pendiente = redondear(vigentes.reduce((s, c) => s + saldoDeCuota(c).saldo, 0));
+  const pagadas = vigentes.filter(c => c.estado === 'pagada').length;
+
   return (
     <>
       {/* Filtros + botón generar */}
-      <div className="bg-card border border-card rounded-xl p-4 mb-6 grid grid-cols-2 sm:flex sm:flex-row gap-3 items-end">
+      <div className="bg-card border border-card rounded-xl p-4 mb-4 grid grid-cols-2 sm:flex sm:flex-row gap-3 items-end">
         <div className="col-span-2 sm:flex-1 sm:min-w-[150px]">
-          <label className="block text-xs font-bold text-muted uppercase tracking-wider mb-1.5">Taller</label>
+          <label htmlFor="cuotas-taller" className={LABEL}>Taller</label>
           <div className="relative">
-            <select value={filtroTaller} onChange={e => setFiltroTaller(e.target.value)}
-              className="w-full py-2.5 pl-3 pr-8 rounded-lg border border-card bg-card text-body text-sm font-medium appearance-none cursor-pointer">
+            <select id="cuotas-taller" value={filtroTaller} onChange={e => { setFiltroTaller(e.target.value); setPage(1); }} className={SELECT}>
               <option value="">Todos</option>
               {talleres.map(t => <option key={t.id} value={t.id}>{t.nombre}</option>)}
             </select>
             <ChevronDown className="absolute right-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted pointer-events-none" />
           </div>
         </div>
-        <div className="col-span-1 sm:w-28">
-          <label className="block text-xs font-bold text-muted uppercase tracking-wider mb-1.5">Mes</label>
+        <div className="col-span-1 sm:w-36">
+          <label htmlFor="cuotas-mes" className={LABEL}>Mes</label>
           <div className="relative">
-            <select value={filtroMes} onChange={e => setFiltroMes(parseInt(e.target.value))}
-              className="w-full py-2.5 pl-3 pr-8 rounded-lg border border-card bg-card text-body text-sm font-medium appearance-none cursor-pointer">
+            <select id="cuotas-mes" value={filtroMes} onChange={e => { setFiltroMes(parseInt(e.target.value)); setPage(1); }} className={SELECT}>
               {MESES.slice(1).map((m, i) => <option key={i + 1} value={i + 1}>{m}</option>)}
             </select>
             <ChevronDown className="absolute right-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted pointer-events-none" />
           </div>
         </div>
-        <div className="col-span-1 sm:w-24">
-          <label className="block text-xs font-bold text-muted uppercase tracking-wider mb-1.5">Año</label>
-          <input type="number" value={filtroAnio} onChange={e => setFiltroAnio(parseInt(e.target.value))}
-            className="w-full py-2.5 px-3 rounded-lg border border-card bg-card text-body text-sm font-medium" />
-        </div>
-        <div className="col-span-1 sm:w-32">
-          <label className="block text-xs font-bold text-muted uppercase tracking-wider mb-1.5">Estado</label>
+        <div className="col-span-1 sm:w-28">
+          <label htmlFor="cuotas-anio" className={LABEL}>Año</label>
           <div className="relative">
-            <select value={filtroEstado} onChange={e => setFiltroEstado(e.target.value)}
-              className="w-full py-2.5 pl-3 pr-8 rounded-lg border border-card bg-card text-body text-sm font-medium appearance-none cursor-pointer">
+            <select id="cuotas-anio" value={filtroAnio} onChange={e => { setFiltroAnio(parseInt(e.target.value)); setPage(1); }} className={SELECT}>
+              {anios.map(a => <option key={a} value={a}>{a}</option>)}
+            </select>
+            <ChevronDown className="absolute right-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted pointer-events-none" />
+          </div>
+        </div>
+        <div className="col-span-2 sm:col-span-1 sm:w-36">
+          <label htmlFor="cuotas-estado" className={LABEL}>Estado</label>
+          <div className="relative">
+            <select id="cuotas-estado" value={filtroEstado} onChange={e => { setFiltroEstado(e.target.value); setPage(1); }} className={SELECT}>
               <option value="">Todos</option>
               <option value="pendiente">Pendiente</option>
               <option value="pagada">Pagada</option>
@@ -84,9 +101,31 @@ export default function CuotasTab({
         <button onClick={onGenerarMasivo} disabled={loadingAction}
           className="col-span-2 sm:col-span-1 inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-gradient-to-r from-accent-500 to-accent-400 hover:from-accent-600 hover:to-accent-500 text-white font-semibold rounded-xl shadow-lg shadow-accent-500/20 transition-all hover:-translate-y-0.5 cursor-pointer text-sm whitespace-nowrap disabled:opacity-50">
           <Zap className="w-4 h-4" />
-          {loadingAction ? 'Generando...' : 'Generar Cuotas del Mes'}
+          {loadingAction ? 'Generando...' : `Generar cuotas de ${MESES[filtroMes]}`}
         </button>
       </div>
+
+      {/* Resumen del período */}
+      {vigentes.length > 0 && !loadingCuotas && (
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
+          <div className="bg-card border border-card rounded-xl px-4 py-3">
+            <p className="text-[11px] text-muted font-semibold uppercase tracking-wider">A cobrar</p>
+            <p className="text-lg font-bold text-heading">{fmtMoney(facturado)}</p>
+          </div>
+          <div className="bg-card border border-card rounded-xl px-4 py-3">
+            <p className="text-[11px] text-muted font-semibold uppercase tracking-wider">Cobrado</p>
+            <p className="text-lg font-bold text-success-600">{fmtMoney(cobrado)}</p>
+          </div>
+          <div className="bg-card border border-card rounded-xl px-4 py-3">
+            <p className="text-[11px] text-muted font-semibold uppercase tracking-wider">Pendiente</p>
+            <p className={`text-lg font-bold ${pendiente > 0 ? 'text-danger-600' : 'text-heading'}`}>{fmtMoney(pendiente)}</p>
+          </div>
+          <div className="bg-card border border-card rounded-xl px-4 py-3">
+            <p className="text-[11px] text-muted font-semibold uppercase tracking-wider">Cuotas pagadas</p>
+            <p className="text-lg font-bold text-heading">{pagadas} <span className="text-sm font-medium text-muted">de {vigentes.length}</span></p>
+          </div>
+        </div>
+      )}
 
       {/* Tabla cuotas */}
       <div className="bg-card border border-card rounded-xl overflow-hidden">
@@ -110,23 +149,30 @@ export default function CuotasTab({
                 <TableLoader colSpan={9} text="Cargando cuotas..." />
               ) : cuotas.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="text-center py-16">
+                  <td colSpan={9} className="text-center py-16 px-4">
                     <DollarSign className="w-12 h-12 text-secondary-300 mx-auto mb-3" />
-                    <p className="text-muted font-medium">No se encontraron cuotas</p>
-                    <p className="text-muted text-xs mt-1">Usá "Generar Cuotas del Mes" para crear las cuotas</p>
+                    {errorCarga ? (
+                      <p className="text-danger-500 font-medium">{errorCarga}</p>
+                    ) : (
+                      <>
+                        <p className="text-muted font-medium">No hay cuotas de {MESES[filtroMes]} {filtroAnio}{filtroTaller || filtroEstado ? ' con esos filtros' : ''}</p>
+                        {!filtroTaller && !filtroEstado && (
+                          <p className="text-muted text-xs mt-1">Usá "Generar cuotas de {MESES[filtroMes]}" para crearlas</p>
+                        )}
+                      </>
+                    )}
                   </td>
                 </tr>
               ) : (
                 paginatedCuotas.map(c => {
-                  const totalAbonado = c.pagos.reduce((s, p) => s + parseFloat(p.monto_abonado), 0);
-                  const saldo = parseFloat(c.monto_final) - totalAbonado;
+                  const { abonado, saldo } = saldoDeCuota(c);
                   return (
                     <tr key={c.id} className="border-b border-card hover-row transition-colors">
-                      <td className="px-4 py-3 font-medium text-heading">
+                      <td className="px-4 py-3 font-medium text-heading whitespace-nowrap">
                         {c.inscripcion.alumno.apellido}, {c.inscripcion.alumno.nombre}
-                        <span className="block text-xs text-muted">DNI: {c.inscripcion.alumno.dni}</span>
+                        <span className="block text-xs text-muted font-normal">DNI {c.inscripcion.alumno.dni}</span>
                       </td>
-                      <td className="px-4 py-3 text-body">{c.inscripcion.taller.nombre}</td>
+                      <td className="px-4 py-3 text-body whitespace-nowrap">{c.inscripcion.taller.nombre}</td>
                       <td className="px-4 py-3 text-right text-body">{fmtMoney(c.monto_original)}</td>
                       <td className="px-4 py-3 text-right">
                         {parseFloat(c.descuento_aplicado) > 0
@@ -135,33 +181,34 @@ export default function CuotasTab({
                       </td>
                       <td className="px-4 py-3 text-right font-bold text-heading">{fmtMoney(c.monto_final)}</td>
                       <td className="px-4 py-3 text-right">
-                        {totalAbonado > 0
-                          ? <span className="text-success-600 font-medium">{fmtMoney(totalAbonado)}</span>
+                        {abonado > 0
+                          ? <span className="text-success-600 font-medium">{fmtMoney(abonado)}</span>
                           : <span className="text-muted">—</span>}
                       </td>
                       <td className="px-4 py-3 text-right">
-                        {c.estado === 'pendiente' && saldo > 0
+                        {saldo > 0
                           ? <span className="text-danger-600 font-bold">{fmtMoney(saldo)}</span>
-                          : <span className="text-success-600 font-medium">$0</span>}
+                          : <span className="text-muted">—</span>}
                       </td>
                       <td className="px-4 py-3 text-center">{estadoBadge(c.estado)}</td>
                       <td className="px-4 py-3 text-right">
                         <div className="flex items-center justify-end gap-1">
+                          {c.estado === 'pendiente' && (
+                            <button onClick={() => onOpenPago(c)}
+                              className="inline-flex items-center gap-1.5 px-3 min-h-[36px] rounded-lg bg-success-50 text-success-700 hover:bg-success-100 text-xs font-semibold transition-colors cursor-pointer" title="Registrar pago">
+                              <CreditCard className="w-4 h-4" /> Cobrar
+                            </button>
+                          )}
                           <button onClick={() => onOpenDetalle(c)}
-                            className="tap-target rounded-lg hover:bg-surface transition-colors cursor-pointer" title="Ver detalle">
+                            className="tap-target rounded-lg hover-surface transition-colors cursor-pointer" title="Ver detalle y pagos" aria-label="Ver detalle">
                             <Eye className="w-4 h-4 text-muted" />
                           </button>
-                          {c.estado === 'pendiente' && (
-                            <>
-                              <button onClick={() => onOpenPago(c)}
-                                className="tap-target rounded-lg hover:bg-success-50 transition-colors cursor-pointer" title="Registrar pago">
-                                <CreditCard className="w-4 h-4 text-success-600" />
-                              </button>
-                              <button onClick={() => onAnular(c.id)}
-                                className="tap-target rounded-lg hover:bg-danger-50 transition-colors cursor-pointer" title="Anular">
-                                <Ban className="w-4 h-4 text-danger-500" />
-                              </button>
-                            </>
+                          {/* Una cuota con pagos no se puede anular: primero hay que anular los pagos desde el detalle */}
+                          {c.estado === 'pendiente' && pagosVigentes(c.pagos).length === 0 && (
+                            <button onClick={() => onAnular(c.id)}
+                              className="tap-target rounded-lg hover-surface transition-colors cursor-pointer" title="Anular cuota" aria-label="Anular cuota">
+                              <Ban className="w-4 h-4 text-danger-400" />
+                            </button>
                           )}
                         </div>
                       </td>
@@ -172,13 +219,15 @@ export default function CuotasTab({
             </tbody>
           </table>
         </div>
-        <TablePagination
-          currentPage={page}
-          totalItems={cuotas.length}
-          pageSize={pageSize}
-          onPageChange={setPage}
-          onPageSizeChange={setPageSize}
-        />
+        {cuotas.length > 0 && (
+          <TablePagination
+            currentPage={page}
+            totalItems={cuotas.length}
+            pageSize={pageSize}
+            onPageChange={setPage}
+            onPageSizeChange={setPageSize}
+          />
+        )}
       </div>
     </>
   );

@@ -474,9 +474,8 @@ Definidas en [`frontend/src/shared/types/index.ts`](../frontend/src/shared/types
 ```mermaid
 graph LR
     REQ["Request entrante"] --> HP["Helmet<br/>Headers seguros"]
-    HP --> RL["Rate Limiter<br/>200 req/15min"]
-    RL --> XSS["XSS Sanitizer<br/>Strip tags"]
-    XSS --> BP["Body Parser<br/>Límite 1MB"]
+    HP --> RL["Rate Limiter<br/>3000 req/15min por IP"]
+    RL --> BP["Body Parser<br/>Límite 1MB"]
     BP --> JWT["JWT Verify<br/>authenticateToken"]
     JWT --> ROLE["Role Guard<br/>authorizeRole"]
     ROLE --> ZOD["Zod Validate<br/>Schema check"]
@@ -487,47 +486,110 @@ graph LR
 
 | Aspecto | Implementación |
 |---------|---------------|
-| **Algoritmo** | HS256 (default jsonwebtoken) |
+| **Algoritmo** | HS256 (fijado también al verificar) |
 | **Secreto** | `JWT_SECRET` en `.env` |
 | **Expiración** | 4 horas (`expiresIn: "4h"`) |
 | **Payload** | `{ id, email, rol }` |
-| **Hash de password** | bcrypt (salt auto) |
+| **Hash de password** | bcrypt (12 rounds) |
 | **Almacenamiento** | `localStorage` (frontend) |
 | **Transmisión** | Header `Authorization: Bearer <token>` |
 
 ### 6.3 Middleware de autenticación
 
-```typescript
-// authMiddleware.ts
-export const authenticateToken = (req, res, next) => {
-  const token = req.headers["authorization"]?.split(" ")[1];
-  if (!token) return res.status(401).json({ message: "Token requerido" });
+`authenticateToken` verifica el JWT y **relee el usuario de la base en cada request**: el rol y el estado
+activo salen de ahí, no del token. Así, cambiar un rol o desactivar a alguien aplica al instante.
 
-  const decoded = jwt.verify(token, process.env.JWT_SECRET);
-  req.user = decoded; // { id, email, rol }
-  next();
-};
+| Código | Cuándo | Qué hace el frontend |
+|--------|--------|----------------------|
+| **401** | Sin token, token vencido o inválido, usuario desactivado | Cierra la sesión y vuelve al login con el aviso "Tu sesión venció" |
+| **403** | Sesión válida pero el rol no alcanza (`authorizeRole`) | Muestra el mensaje; no cierra sesión |
 
-export const authorizeRole = (roles: string[]) => (req, res, next) => {
-  if (!roles.includes(req.user.rol))
-    return res.status(403).json({ message: "Sin permisos" });
-  next();
-};
-```
+Permisos por rol (además de lo que oculta el frontend, lo exige la API):
+
+| Recurso | superadmin | admin | profesor |
+|---------|:---:|:---:|:---:|
+| Alumnos, profesores, talleres — lectura | ✔ | ✔ | ✔ |
+| Alumnos, profesores, talleres — alta/edición/baja, inscripciones | ✔ | ✔ | — |
+| Asistencia (pasar lista, historial) | ✔ | ✔ | ✔ |
+| Cuotas, pagos, deudores, becas, dashboard, métricas | ✔ | ✔ | — |
+| Usuarios y auditoría | ✔ | — | — |
 
 ### 6.4 Rate Limiting
 
 | Scope | Límite | Ventana |
 |-------|--------|---------|
-| Global (`/api/*`) | 200 requests | 15 minutos |
-| Auth (`/api/auth/*`) | 20 requests | 15 minutos |
+| Global (`/api/*`) | 3000 requests por IP | 15 minutos |
+| Login (`POST /api/auth/login`) | 20 intentos **fallidos** por IP | 15 minutos |
+
+`trust proxy` está configurado para confiar en las redes privadas (nginx del frontend, Nginx Proxy Manager, Docker),
+de modo que el límite se aplica por la IP real de cada cliente y no por la del proxy.
+
+### 6.4.1 Manejo de errores
+
+Todos los controllers pasan sus errores por `handleError` (`shared/utils/httpError.ts`):
+
+| Situación | Respuesta |
+|-----------|-----------|
+| `HttpError(status, mensaje)` lanzado por la lógica de negocio | ese status + mensaje |
+| ID o query param inválido | 400 |
+| Registro inexistente (Prisma P2025) | 404 |
+| Duplicado (Prisma P2002: DNI, email) | 409 |
+| Referencia rota (Prisma P2003) | 400 |
+| Cualquier otra cosa | 500 genérico + log |
+
+### 6.4.2 Baja lógica (nada se borra)
+
+Regla del sistema: la aplicación **no ejecuta ningún `DELETE`**. Los verbos HTTP `DELETE` de la API son bajas lógicas.
+
+| Entidad | Cómo se da de baja | Se puede revertir |
+|---------|--------------------|-------------------|
+| Alumno, profesor, taller, usuario | `activo = false` | Sí (Reactivar) |
+| Inscripción | `activa = false` | Sí (volver a inscribir reactiva la misma fila) |
+| Beca | `activa = false` | No desde la UI |
+| Cuota | `estado = 'anulada'` | No |
+| Pago | `anulado = true` + `anulado_at` + `anulado_por_id` | No |
+| Día/horario de un taller | `activo = false` (si se vuelve a agregar ese día, se reactiva) | Sí |
+
+Todas las sumas (saldos, deudores, métricas, recaudación) ignoran pagos anulados y cuotas anuladas.
+Las columnas de pagos y horarios se agregan con `database/06_baja_logica.sql`; el backend verifica al arrancar
+que existan y, si faltan, se detiene con un mensaje que indica qué script correr.
+
+Los únicos borrados físicos que quedan son herramientas de desarrollo, fuera de la aplicación:
+`npm run seed:demo -- --reset=…` y `database/99_drop_all.sql`.
+
+### 6.4.3 Portal del socio
+
+Módulo aparte (`backend/src/modules/portal`, `frontend/src/modules/portal` y `portalAdmin`), con tablas propias
+(`database/07_portal_socio.sql`): rol `socio`, `usuario_alumnos` (qué alumnos ve cada usuario) y `novedades`.
+
+| Ruta | Quién | Qué hace |
+|------|-------|----------|
+| `GET /api/portal/resumen` | socio | Sus alumnos con actividades, estado de cuenta, asistencia y token de carnet; últimas novedades |
+| `GET /api/portal/alumnos/:id/cuotas` · `/asistencia` | socio | Detalle de un alumno **propio** |
+| `GET /api/portal/novedades` | socio | Novedades publicadas |
+| `GET /api/portal/verificar/:token` | público | Verificación del carnet (lo que abre el QR) |
+| `/api/portal-admin/accesos` · `/novedades` | admin, superadmin | Alta y edición de accesos y novedades (sin DELETE) |
+
+Reglas de seguridad:
+- Un socio **solo** puede usar `/api/portal`. Alumnos, profesores, talleres y asistencia exigen `ROLES_STAFF`;
+  cuotas, becas, dashboard y métricas exigen `ROLES_ADMIN`.
+- Si un socio pide un alumno que no tiene vinculado, la respuesta es 404 (no confirma que exista).
+- El token del carnet es `<id>.<firma HMAC>` con el secreto del servidor: no se puede fabricar el de otro socio.
+  La verificación pública devuelve solo nombre, los últimos 3 dígitos del DNI y si está activo y al día.
+- Los usuarios con rol socio no aparecen en la pantalla Usuarios ni se pueden crear desde ahí.
+
+Pendiente a propósito: pagos online (requiere la cuenta de Mercado Pago del club), auto-registro y recuperación de contraseña.
+
+### 6.4.4 Fechas y zona horaria
+
+Las columnas `DATE` y `TIME` se guardan y leen siempre en UTC (`shared/utils/fechas.ts`), así no dependen de la zona
+del servidor. "Hoy" y "el mes actual" se calculan en hora de Argentina. En el frontend las fechas se formatean con
+`shared/utils/format.ts` (**nunca** `new Date(fecha).toLocaleDateString()`: corre la fecha un día hacia atrás).
 
 ### 6.5 Protección XSS
 
-Middleware custom que sanitiza recursivamente todo `req.body`:
-- Escapa `<` → `&lt;`, `>` → `&gt;`
-- Elimina `javascript:` URIs
-- Elimina event handlers inline (`onclick=`, `onerror=`, etc.)
+No hay sanitizer propio (se quitó a propósito: un filtro por regex es fácil de saltear y corrompe datos legítimos).
+La protección es: Zod valida y acota todas las entradas en el backend, y React escapa todas las salidas en el frontend.
 
 ### 6.6 Headers (Helmet)
 
