@@ -31,6 +31,8 @@ npm-debug.log*
 
 # ─── Notas internas (el repositorio es público) ───
 docs/msj.txt
+# Reuniones con el cliente: audio, transcripciones y cotizaciones
+docs/Reunion/
 
 # ─── Docker volumes (si los hay locales) ───
 docker-data/
