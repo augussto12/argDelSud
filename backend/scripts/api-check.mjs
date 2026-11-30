@@ -1,5 +1,6 @@
-// Chequeo de regresión de la API: ~125 pruebas sobre auth, permisos, alumnos, talleres,
-// cuotas, pagos, becas, asistencia, usuarios, métricas, vista del profesor y portal del socio.
+// Chequeo de regresión de la API: ~160 pruebas sobre auth, permisos, alumnos, talleres,
+// cuotas, pagos, becas, asistencia, usuarios, métricas, vista del profesor, portal del socio
+// y roles configurables.
 //
 // ⚠️  CREA Y DESACTIVA DATOS DE PRUEBA (alumnos "Prueba", un taller "Taller Probe", un usuario
 //     probe…@test.com) y genera las cuotas del mes en curso. Correrlo SOLO contra una base de
@@ -394,6 +395,125 @@ r = await call('GET', '/metricas?meses=99999');
 check('métricas con meses absurdo no cuelga ni rompe', r.status === 200 && r.json.data.cashFlow.length <= 36, `status ${r.status} len=${r.json.data?.cashFlow?.length}`);
 r = await call('GET', '/dashboard/recaudacion?meses=abc');
 check('recaudación con meses inválido no rompe', r.status === 200, `status ${r.status}`);
+
+// ─── Roles y permisos ───
+r = await call('GET', '/auth/me');
+check('la sesión informa permisos y alcance', Array.isArray(r.json.user?.permisos) && r.json.user.permisos.includes('roles.gestionar') && r.json.user.alcance === 'todo', `status ${r.status}`);
+
+r = await call('GET', '/roles/catalogo');
+const totalPermisos = (r.json.data || []).reduce((a, m) => a + m.permisos.length, 0);
+check('catálogo de permisos disponible', r.status === 200 && totalPermisos > 15, `status ${r.status} permisos=${totalPermisos}`);
+
+// El frontend tiene una copia de las claves para tipar: tiene que coincidir con el catálogo del backend
+{
+  const { readFileSync } = await import('node:fs');
+  const delBack = (r.json.data || []).flatMap(m => m.permisos.map(p => p.clave)).sort();
+  let delFront = [];
+  try { delFront = [...readFileSync(new URL('../../frontend/src/shared/permisos.ts', import.meta.url), 'utf8').matchAll(/'([a-z_]+\.[a-z_]+)'/g)].map(m => m[1]).sort(); } catch { /* sin frontend al lado: falla la prueba */ }
+  const sobran = delFront.filter(p => !delBack.includes(p));
+  const faltan = delBack.filter(p => !delFront.includes(p));
+  check('las claves de permisos del frontend coinciden con el catálogo', sobran.length === 0 && faltan.length === 0, `faltan en el frontend: [${faltan}] · sobran: [${sobran}]`);
+}
+
+r = await call('GET', '/roles');
+const rpRoles = r.json.data || [];
+const rpAdmin = rpRoles.find(x => x.nombre === 'admin');
+const rpSuper = rpRoles.find(x => x.nombre === 'superadmin');
+const rpSocio = rpRoles.find(x => x.nombre === 'socio');
+check('lista de roles con sus permisos', r.status === 200 && rpSuper?.permisos.length === totalPermisos && rpAdmin?.permisos.length > 10 && rpSocio?.permisos.length === 0,
+  `super=${rpSuper?.permisos.length} admin=${rpAdmin?.permisos.length} socio=${rpSocio?.permisos.length}`);
+
+r = await call('POST', '/roles', { nombre: 'Tesorería probe ' + uniq, descripcion: 'rol de prueba', alcance: 'todo', permisos: ['cuotas.cobrar'] });
+const rolTeso = r.json.data;
+check('crear rol propio', r.status === 201 && rolTeso?.tipo === 'propio', `status ${r.status}`);
+check('cobrar implica ver cuotas y poder buscar alumnos y talleres: se agregan solos', rolTeso?.permisos.length === 4 && ['cuotas.ver', 'cuotas.cobrar', 'socios.ver', 'actividades.ver'].every(p => rolTeso.permisos.includes(p)), `permisos=${rolTeso?.permisos}`);
+
+r = await call('POST', '/roles', { nombre: 'tesorería PROBE ' + uniq, alcance: 'todo', permisos: [] });
+check('nombre de rol repetido (sin distinguir mayúsculas) → 409', r.status === 409, `status ${r.status}`);
+
+r = await call('POST', '/roles', { nombre: 'Rol malo ' + uniq, alcance: 'todo', permisos: ['no.existe'] });
+check('permiso que no existe en el catálogo → 400', r.status === 400, `status ${r.status}`);
+
+r = await call('POST', '/usuarios', { nombre: 'Teso Probe', email: `teso${uniq}@test.com`, password: 'secreto1', rol_id: rolTeso.id });
+const usrTeso = r.json.data;
+check('crear usuario con un rol propio', r.status === 201, `status ${r.status}`);
+
+r = await call('POST', '/auth/login', { email: `teso${uniq}@test.com`, password: 'secreto1' }, '');
+const tkTeso = r.json.token;
+check('el login de ese usuario trae los permisos de su rol', r.status === 200 && r.json.user.permisos.length === 4 && r.json.user.alcance === 'todo', `permisos=${r.json.user?.permisos}`);
+
+r = await call('GET', '/cuotas', undefined, tkTeso);
+check('rol propio: puede lo que tiene tildado (ver cuotas)', r.status === 200, `status ${r.status}`);
+r = await call('GET', '/profesores', undefined, tkTeso);
+check('rol propio: no puede lo que no tiene tildado (profesores → 403)', r.status === 403, `status ${r.status}`);
+r = await call('PATCH', '/cuotas/pagos/999999/anular', undefined, tkTeso);
+check('rol propio: poder cobrar no alcanza para anular un cobro (403)', r.status === 403, `status ${r.status}`);
+r = await call('GET', '/roles', undefined, tkTeso);
+check('rol propio: no entra a roles y permisos (403)', r.status === 403, `status ${r.status}`);
+r = await call('GET', '/mis-cursos', undefined, tkTeso);
+check('un rol que ve todo el club no usa la vista "mis cursos" (403)', r.status === 403, `status ${r.status}`);
+
+r = await call('PUT', `/roles/${rolTeso.id}`, { permisos: ['cuotas.cobrar', 'cuotas.anular_cobro', 'personal.ver'] });
+check('editar los permisos de un rol', r.status === 200 && r.json.data.permisos.length === 6, `status ${r.status} permisos=${r.json.data?.permisos}`);
+r = await call('GET', '/profesores', undefined, tkTeso);
+check('un permiso nuevo aplica al instante, sin volver a entrar', r.status === 200, `status ${r.status}`);
+
+await call('PUT', `/roles/${rolTeso.id}`, { permisos: ['cuotas.cobrar'] });
+r = await call('GET', '/profesores', undefined, tkTeso);
+check('quitar un permiso también aplica al instante', r.status === 403, `status ${r.status}`);
+
+await call('PUT', `/roles/${rolTeso.id}`, { permisos: ['cuotas.cobrar', 'personal.ver'] });
+r = await call('GET', '/profesores', undefined, tkTeso);
+check('volver a dar un permiso que se había quitado funciona', r.status === 200, `status ${r.status}`);
+
+r = await call('PUT', `/roles/${rpSuper.id}`, { permisos: [] });
+check('un rol del sistema no se modifica (400)', r.status === 400, `status ${r.status}`);
+r = await call('PUT', `/roles/${rpAdmin.id}`, { nombre: 'otro nombre ' + uniq });
+check('a un rol de base no se le cambia el nombre (400)', r.status === 400, `status ${r.status}`);
+r = await call('PUT', `/roles/${rpAdmin.id}`, { activo: false });
+check('un rol de base no se da de baja (400)', r.status === 400, `status ${r.status}`);
+r = await call('PUT', `/roles/${rolTeso.id}`, { activo: false });
+check('no se da de baja un rol que tiene usuarios activos (400)', r.status === 400, `status ${r.status}`);
+
+// Sin escalada de permisos
+await call('PUT', `/roles/${rolTeso.id}`, { permisos: ['cuotas.cobrar', 'usuarios.gestionar'] });
+r = await call('POST', '/usuarios', { nombre: 'Escalada Probe', email: `esc${uniq}@test.com`, password: 'secreto1', rol_id: rpSuper.id }, tkTeso);
+check('sin escalada: no se asigna un rol con más permisos que los propios (403)', r.status === 403, `status ${r.status}`);
+r = await call('GET', '/usuarios', undefined, tkTeso);
+const rpIdSuper = (r.json.data || []).find(u => u.email === 'admin@argdelsud.com')?.id;
+r = await call('PUT', `/usuarios/${rpIdSuper}`, { password: 'hackeado1' }, tkTeso);
+check('sin escalada: no se le cambia la contraseña a un superadmin (403)', r.status === 403, `status ${r.status}`);
+r = await call('POST', '/auth/login', { email: 'admin@argdelsud.com', password: 'admin123' }, '');
+check('la contraseña del superadmin sigue siendo la misma', r.status === 200, `status ${r.status}`);
+r = await call('POST', '/usuarios', { nombre: 'Par Probe', email: `par${uniq}@test.com`, password: 'secreto1', rol_id: rolTeso.id }, tkTeso);
+const usrPar = r.json.data;
+check('sí puede crear un usuario con su mismo rol', r.status === 201, `status ${r.status}`);
+
+// Baja del rol
+await call('DELETE', `/usuarios/${usrTeso.id}`);
+if (usrPar?.id) await call('DELETE', `/usuarios/${usrPar.id}`);
+r = await call('PUT', `/roles/${rolTeso.id}`, { activo: false });
+check('un rol sin usuarios activos se da de baja', r.status === 200 && r.json.data.activo === false, `status ${r.status}`);
+r = await call('GET', '/usuarios/roles');
+check('un rol dado de baja no se ofrece al crear usuarios', r.status === 200 && !r.json.data.some(x => x.id === rolTeso.id), `status ${r.status}`);
+r = await call('POST', '/usuarios', { nombre: 'Tarde Probe', email: `tarde${uniq}@test.com`, password: 'secreto1', rol_id: rolTeso.id });
+check('no se asigna un rol dado de baja (400)', r.status === 400, `status ${r.status}`);
+
+// Rol propio que ve "solo sus grupos"
+r = await call('POST', '/roles', { nombre: 'Ayudante probe ' + uniq, alcance: 'asignados', permisos: ['asistencia.tomar', 'actividades.ver', 'socios.ver'] });
+const rolAyu = r.json.data;
+r = await call('POST', '/usuarios', { nombre: 'Ayu Probe', email: `ayu${uniq}@test.com`, password: 'secreto1', rol_id: rolAyu?.id });
+const usrAyu = r.json.data;
+check('rol propio con alcance "sus grupos": el usuario recibe su ficha sola', r.status === 201 && !!usrAyu?.profesor?.id, `status ${r.status}`);
+r = await call('POST', '/auth/login', { email: `ayu${uniq}@test.com`, password: 'secreto1' }, '');
+const tkAyu = r.json.token;
+r = await call('GET', '/mis-cursos', undefined, tkAyu);
+check('ese usuario entra a "mis cursos"', r.status === 200, `status ${r.status}`);
+r = await call('GET', '/alumnos', undefined, tkAyu);
+check('y no ve alumnos de grupos que no son suyos', r.status === 200 && r.json.data.length === 0, `status ${r.status} n=${r.json.data?.length}`);
+if (usrAyu?.id) await call('DELETE', `/usuarios/${usrAyu.id}`);
+if (usrAyu?.profesor?.id) await call('DELETE', `/profesores/${usrAyu.profesor.id}`);
+if (rolAyu?.id) await call('PUT', `/roles/${rolAyu.id}`, { activo: false });
 
 // ─── Limpieza ───
 await call('PATCH', `/becas/${beca.id}/desactivar`);

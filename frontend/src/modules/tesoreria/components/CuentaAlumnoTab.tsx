@@ -1,3 +1,4 @@
+import { usePuede } from '../../../shared/hooks/useAuthStore';
 import { Search, User, CreditCard, Eye, X } from 'lucide-react';
 import Spinner from '../../../shared/components/Spinner';
 import type { CuentaAlumno, AlumnoSearch, Cuota } from '../types';
@@ -26,6 +27,7 @@ export default function CuentaAlumnoTab({
   onSelectAlumno, onClearAlumno,
   onOpenPago, onOpenDetalle,
 }: Props) {
+  const puedeCobrar = usePuede('cuotas.cobrar');
   const sinResultados = searchAlumno.trim().length >= 2 && !buscando && alumnosResults.length === 0;
 
   return (
@@ -147,7 +149,7 @@ export default function CuentaAlumnoTab({
                           <td className="px-4 py-3 text-right">
                             <div className="flex items-center justify-end gap-1">
                               {/* Cobrar desde la cuenta: antes había que volver a "Cuotas del mes" y buscar el período */}
-                              {c.estado === 'pendiente' && (
+                              {puedeCobrar && c.estado === 'pendiente' && (
                                 <button onClick={() => onOpenPago(comoCuota)}
                                   className="inline-flex items-center gap-1.5 px-3 min-h-[36px] rounded-lg bg-success-50 text-success-700 hover:bg-success-100 text-xs font-semibold transition-colors cursor-pointer">
                                   <CreditCard className="w-4 h-4" /> Cobrar

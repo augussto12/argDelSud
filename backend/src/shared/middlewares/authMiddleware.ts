@@ -3,17 +3,54 @@ import jwt from "jsonwebtoken";
 import prisma from "../../prismaClient";
 import { config } from "../config/app.config";
 import logger from "../utils/logger";
+import { Permiso, TODOS_LOS_PERMISOS, esPermiso } from "../permisos/catalogo";
+
+export type Alcance = "todo" | "asignados";
 
 export interface UserPayload {
     id: number;
     email: string;
     rol: string;
-    /** Ficha de profesor vinculada (solo rol "profesor"). Define qué cursos y alumnos ve. */
+    /** Ficha de profesor del usuario. Con alcance "asignados" define qué talleres y alumnos ve. */
     profesorId?: number | null;
+    /** Permisos efectivos: los de su rol. Superadmin tiene siempre todos. */
+    permisos: ReadonlySet<Permiso>;
+    /** "todo" = ve todo el club · "asignados" = ve solo sus talleres y sus alumnos. */
+    alcance: Alcance;
 }
 
 export interface AuthRequest extends Request {
     user?: UserPayload;
+}
+
+export const ROL_SUPERADMIN = "superadmin";
+export const ROL_PROFESOR = "profesor";
+/** Usuarios del portal del socio. */
+export const ROL_SOCIO = "socio";
+
+/** Lo que hay que leer de un rol para saber qué puede hacer quien lo tiene. */
+export const SELECT_ACCESO_ROL = {
+    nombre: true,
+    alcance: true,
+    activo: true,
+    permisos: { where: { activo: true }, select: { permiso: true } },
+} as const;
+
+type RolConAcceso = { nombre: string; alcance: string; activo: boolean; permisos: { permiso: string }[] };
+
+/**
+ * Permisos y alcance que da un rol.
+ *  - superadmin: todos los permisos del catálogo, siempre (no depende de filas en la base).
+ *  - un rol desactivado no da ningún permiso.
+ *  - se ignoran claves guardadas que ya no existen en el catálogo.
+ */
+export function accesoDeRol(rol: RolConAcceso): { permisos: ReadonlySet<Permiso>; alcance: Alcance } {
+    if (rol.nombre === ROL_SUPERADMIN) return { permisos: new Set(TODOS_LOS_PERMISOS), alcance: "todo" };
+    if (!rol.activo) return { permisos: new Set(), alcance: "asignados" };
+    return {
+        permisos: new Set(rol.permisos.map((p) => p.permiso).filter(esPermiso)),
+        alcance: rol.alcance === "asignados" ? "asignados" : "todo",
+    };
 }
 
 /**
@@ -22,7 +59,7 @@ export interface AuthRequest extends Request {
  * Códigos:
  *  - 401 → no hay sesión válida (sin token, token vencido/inválido, usuario desactivado).
  *          El frontend cierra sesión y manda al login.
- *  - 403 → hay sesión pero el rol no alcanza (ver authorizeRole).
+ *  - 403 → hay sesión pero no alcanza el permiso (ver requierePermiso).
  */
 export const authenticateToken = async (req: AuthRequest, res: Response, next: NextFunction): Promise<void> => {
     const authHeader = req.headers["authorization"];
@@ -33,20 +70,21 @@ export const authenticateToken = async (req: AuthRequest, res: Response, next: N
         return;
     }
 
-    let decoded: UserPayload;
+    let decoded: { id: number };
     try {
-        decoded = jwt.verify(token, config.jwt.secret, { algorithms: [config.jwt.algorithm] }) as UserPayload;
+        decoded = jwt.verify(token, config.jwt.secret, { algorithms: [config.jwt.algorithm] }) as { id: number };
     } catch {
         res.status(401).json({ ok: false, message: "Tu sesión venció. Volvé a iniciar sesión." });
         return;
     }
 
     try {
-        // El rol y el estado se leen de la base en cada request: si a alguien le cambian
-        // el rol o lo desactivan, aplica al instante y no cuando venza el token.
+        // El rol, sus permisos y el estado se leen de la base en cada request: si a alguien le
+        // cambian el rol, le editan los permisos o lo desactivan, aplica al instante y no
+        // cuando venza el token.
         const usuario = await prisma.usuario.findUnique({
             where: { id: decoded.id },
-            select: { id: true, email: true, activo: true, profesor_id: true, rol: { select: { nombre: true } } },
+            select: { id: true, email: true, activo: true, profesor_id: true, rol: { select: SELECT_ACCESO_ROL } },
         });
 
         if (!usuario || !usuario.activo) {
@@ -54,7 +92,13 @@ export const authenticateToken = async (req: AuthRequest, res: Response, next: N
             return;
         }
 
-        req.user = { id: usuario.id, email: usuario.email, rol: usuario.rol.nombre, profesorId: usuario.profesor_id };
+        req.user = {
+            id: usuario.id,
+            email: usuario.email,
+            rol: usuario.rol.nombre,
+            profesorId: usuario.profesor_id,
+            ...accesoDeRol(usuario.rol),
+        };
         next();
     } catch (err) {
         logger.error({ err }, "Error verificando usuario autenticado");
@@ -62,29 +106,38 @@ export const authenticateToken = async (req: AuthRequest, res: Response, next: N
     }
 };
 
-export const authorizeRole = (roles: string[]) => {
+const sinPermiso = (res: Response): void => {
+    res.status(403).json({ ok: false, message: "No tenés permisos para realizar esta acción." });
+};
+
+/**
+ * Exige un permiso del catálogo. Es la forma normal de proteger una ruta:
+ *
+ *     router.post("/", requierePermiso("socios.gestionar"), validate(schema), crear);
+ */
+export const requierePermiso = (permiso: Permiso) => {
     return (req: AuthRequest, res: Response, next: NextFunction): void => {
-        if (!req.user || !roles.includes(req.user.rol)) {
-            res.status(403).json({ ok: false, message: "No tenés permisos para realizar esta acción." });
-            return;
-        }
+        if (!req.user || !req.user.permisos.has(permiso)) return sinPermiso(res);
         next();
     };
 };
 
-/** Roles con acceso a administración y tesorería. */
-export const ROLES_ADMIN = ["superadmin", "admin"];
+/**
+ * Solo para usuarios que trabajan con grupos asignados (alcance "asignados"): la vista
+ * "Mis cursos". Quien ve todo el club usa Talleres y Asistencia.
+ */
+export const requiereAlcanceAsignado = (req: AuthRequest, res: Response, next: NextFunction): void => {
+    if (!req.user || req.user.alcance !== "asignados") return sinPermiso(res);
+    next();
+};
 
 /**
- * Personal del club. El rol "socio" (portal) queda afuera: un socio solo puede usar
- * /api/portal, nunca los listados internos de alumnos, profesores, talleres o asistencia.
- *
- * Ojo: que un profesor pase este filtro no significa que vea todo. Los controladores
- * le acotan los datos a sus propios cursos (ver shared/utils/alcanceProfesor.ts).
+ * Exige un rol por nombre. Queda solo para los roles del sistema que no se arman con
+ * permisos: el portal del socio (ROL_SOCIO). Para todo lo demás usar requierePermiso.
  */
-export const ROLES_STAFF = ["superadmin", "admin", "profesor"];
-
-export const ROL_PROFESOR = "profesor";
-
-/** Usuarios del portal del socio. */
-export const ROL_SOCIO = "socio";
+export const authorizeRole = (roles: string[]) => {
+    return (req: AuthRequest, res: Response, next: NextFunction): void => {
+        if (!req.user || !roles.includes(req.user.rol)) return sinPermiso(res);
+        next();
+    };
+};

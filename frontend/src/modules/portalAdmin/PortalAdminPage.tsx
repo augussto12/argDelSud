@@ -4,6 +4,7 @@ import api from '../../shared/api/client';
 import Modal from '../../shared/components/Modal';
 import Spinner from '../../shared/components/Spinner';
 import { useToastStore } from '../../shared/hooks/useToastStore';
+import { usePuede } from '../../shared/hooks/useAuthStore';
 import { showConfirm } from '../../shared/hooks/useConfirmStore';
 import { useDebounce } from '../../shared/hooks/useDebounce';
 import { getErrorMessage, getFieldErrors } from '../../shared/utils/apiError';
@@ -21,12 +22,15 @@ const inputClass = (error?: string) =>
 const BTN_PRIMARIO = 'inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-gradient-to-r from-accent-500 to-accent-400 hover:from-accent-600 hover:to-accent-500 text-white font-semibold rounded-xl shadow-lg shadow-accent-500/20 transition-all hover:-translate-y-0.5 cursor-pointer text-sm';
 
 export default function PortalAdminPage() {
-  const [tab, setTab] = useState<Tab>('accesos');
+  const puedeAccesos = usePuede('portal.accesos');
+  const puedeNovedades = usePuede('novedades.publicar');
 
+  // Cada pestaña pide su permiso: se muestran solo las que el usuario puede usar
   const tabs: { key: Tab; label: string; icon: typeof Users }[] = [
-    { key: 'accesos', label: 'Accesos de familias', icon: Users },
-    { key: 'novedades', label: 'Novedades', icon: Megaphone },
+    ...(puedeAccesos ? [{ key: 'accesos' as Tab, label: 'Accesos de familias', icon: Users }] : []),
+    ...(puedeNovedades ? [{ key: 'novedades' as Tab, label: 'Novedades', icon: Megaphone }] : []),
   ];
+  const [tab, setTab] = useState<Tab>(puedeAccesos ? 'accesos' : 'novedades');
 
   return (
     <div className="animate-fadeIn">
@@ -35,7 +39,7 @@ export default function PortalAdminPage() {
         <p className="text-muted text-sm mt-0.5">Quién puede entrar al portal y qué novedades ve</p>
       </div>
 
-      <div className="flex gap-1 bg-card border border-card rounded-xl p-1 mb-6" role="tablist">
+      {tabs.length > 1 && <div className="flex gap-1 bg-card border border-card rounded-xl p-1 mb-6" role="tablist">
         {tabs.map(t => (
           <button key={t.key} onClick={() => setTab(t.key)} role="tab" aria-selected={tab === t.key}
             className={`flex-1 flex items-center justify-center gap-2 py-2.5 rounded-lg text-sm font-semibold transition-all cursor-pointer min-h-[44px] ${tab === t.key
@@ -43,7 +47,7 @@ export default function PortalAdminPage() {
             <t.icon className="w-4 h-4 shrink-0" /> {t.label}
           </button>
         ))}
-      </div>
+      </div>}
 
       {tab === 'accesos' ? <Accesos /> : <Novedades />}
     </div>

@@ -11,8 +11,8 @@ export interface Usuario {
   email: string;
   activo: boolean;
   creado_at: string;
-  rol: { id: number; nombre: string };
-  /** Solo rol profesor: su ficha y cuántos cursos activos dicta */
+  rol: { id: number; nombre: string; alcance?: string };
+  /** Solo los usuarios cuyo rol ve "sus grupos" (como profesor): su ficha y cuántos cursos activos dictan */
   profesor?: { id: number; nombre: string; apellido: string; _count: { talleres: number } } | null;
 }
 
@@ -29,6 +29,9 @@ export interface FichaProfesor {
 export interface Rol {
   id: number;
   nombre: string;
+  descripcion?: string | null;
+  /** "todo" = ve todo el club · "asignados" = ve solo sus talleres y sus alumnos */
+  alcance?: string;
 }
 
 const EMPTY_FORM = { nombre: '', email: '', password: '', rol_id: '' };

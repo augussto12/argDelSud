@@ -1,0 +1,27 @@
+/**
+ * Claves de los permisos del sistema.
+ *
+ * Es un espejo del catálogo del backend (backend/src/shared/permisos/catalogo.ts), que es
+ * el que manda. Acá solo sirven para tipar: mostrar u ocultar un botón es comodidad para
+ * el usuario; quien decide si algo se puede hacer es siempre el servidor.
+ *
+ * La suite backend/scripts/api-check.mjs verifica que esta lista y el catálogo coincidan.
+ */
+export const PERMISOS = [
+  'socios.ver', 'socios.gestionar',
+  'actividades.ver', 'actividades.gestionar', 'actividades.inscribir',
+  'personal.ver', 'personal.gestionar',
+  'asistencia.ver', 'asistencia.tomar',
+  'cuotas.ver', 'cuotas.cobrar', 'cuotas.anular_cobro', 'cuotas.ajustar',
+  'descuentos.ver', 'descuentos.asignar',
+  'novedades.publicar', 'portal.accesos',
+  'tablero.ver',
+  'metricas.ver',
+  'usuarios.ver', 'usuarios.gestionar', 'roles.gestionar',
+  'auditoria.ver',
+] as const;
+
+export type Permiso = (typeof PERMISOS)[number];
+
+/** "todo" = ve todo el club · "asignados" = ve solo sus talleres y sus alumnos. */
+export type Alcance = 'todo' | 'asignados';

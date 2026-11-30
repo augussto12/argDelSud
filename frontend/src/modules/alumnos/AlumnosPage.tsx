@@ -8,14 +8,16 @@ import TablePagination from '../../shared/components/TablePagination';
 import EstadoFiltro from '../../shared/components/EstadoFiltro';
 import { useToastStore } from '../../shared/hooks/useToastStore';
 import { showConfirm } from '../../shared/hooks/useConfirmStore';
-import { useEsAdmin, useEsProfesor } from '../../shared/hooks/useAuthStore';
+import { usePuede, useEsProfesor } from '../../shared/hooks/useAuthStore';
 import { getErrorMessage } from '../../shared/utils/apiError';
 import AlumnoFormModal from './components/AlumnoFormModal';
 import AlumnoAsistenciaModal from './components/AlumnoAsistenciaModal';
 import { useDebounce } from '../../shared/hooks/useDebounce';
 
 export default function AlumnosPage() {
-  const esAdmin = useEsAdmin();
+  // Alta, edición y baja de alumnos
+  const esAdmin = usePuede('socios.gestionar');
+  const puedeVerAsistencia = usePuede('asistencia.ver');
   const esProfesor = useEsProfesor();
   const [alumnos, setAlumnos] = useState<Alumno[]>([]);
   const [search, setSearch] = useState('');
@@ -84,10 +86,12 @@ export default function AlumnosPage() {
 
   const acciones = (a: Alumno, size: number) => (
     <>
-      <button onClick={() => setHistorialDe(a)}
-        className="tap-target rounded-lg text-secondary-400 hover-surface transition-colors cursor-pointer" title="Historial de asistencia" aria-label="Historial de asistencia">
-        <ClipboardCheck size={size} />
-      </button>
+      {puedeVerAsistencia && (
+        <button onClick={() => setHistorialDe(a)}
+          className="tap-target rounded-lg text-secondary-400 hover-surface transition-colors cursor-pointer" title="Historial de asistencia" aria-label="Historial de asistencia">
+          <ClipboardCheck size={size} />
+        </button>
+      )}
       {esAdmin && (a.activo ? (
         <>
           <button onClick={() => { setEditingAlumno(a); setShowForm(true); }}

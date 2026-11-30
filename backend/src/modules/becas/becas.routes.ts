@@ -2,20 +2,19 @@ import { Router } from "express";
 import { getBecas, createBeca, updateBeca, desactivarBeca, getInscripcionesActivas } from "./becas.controller";
 import { validate } from "../../shared/middlewares/validate";
 import { createBecaSchema, updateBecaSchema } from "./becas.validator";
-import { authenticateToken, authorizeRole, ROLES_ADMIN } from "../../shared/middlewares/authMiddleware";
+import { authenticateToken, requierePermiso } from "../../shared/middlewares/authMiddleware";
 
 const router = Router();
 
-// Las becas son información económica de las familias: solo administración
+// Las becas son información económica de las familias: tienen permisos propios
 router.use(authenticateToken);
-router.use(authorizeRole(ROLES_ADMIN));
 
 // Helper: inscripciones activas para el form
-router.get("/inscripciones", getInscripcionesActivas);
+router.get("/inscripciones", requierePermiso("descuentos.ver"), getInscripcionesActivas);
 
-router.get("/", getBecas);
-router.post("/", validate(createBecaSchema), createBeca);
-router.patch("/:id/desactivar", desactivarBeca);
-router.patch("/:id", validate(updateBecaSchema), updateBeca);
+router.get("/", requierePermiso("descuentos.ver"), getBecas);
+router.post("/", requierePermiso("descuentos.asignar"), validate(createBecaSchema), createBeca);
+router.patch("/:id/desactivar", requierePermiso("descuentos.asignar"), desactivarBeca);
+router.patch("/:id", requierePermiso("descuentos.asignar"), validate(updateBecaSchema), updateBeca);
 
 export default router;

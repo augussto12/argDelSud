@@ -17,12 +17,35 @@ model Dia {
   @@schema("argentinos_del_sud")
 }
 
+// Los roles son datos: el club arma cada uno tildando permisos del catálogo
+// (backend/src/shared/permisos/catalogo.ts). Baja lógica: un rol se desactiva, no se borra.
 model Rol {
-  id       Int       @id @default(autoincrement())
-  nombre   String    @unique @db.VarChar(50)
-  usuarios Usuario[]
+  id          Int          @id @default(autoincrement())
+  nombre      String       @unique @db.VarChar(50)
+  descripcion String?
+  // "todo" = ve todo el club · "asignados" = ve solo sus talleres y sus alumnos
+  alcance     String       @default("todo") @db.VarChar(20)
+  // "sistema" = no se modifica (superadmin, socio) · "base" = viene con el sistema, se le
+  // cambian los permisos pero no el nombre · "propio" = creado por el club
+  tipo        String       @default("propio") @db.VarChar(10)
+  activo      Boolean      @default(true)
+  creado_at   DateTime     @default(now()) @db.Timestamp(6)
+  usuarios    Usuario[]
+  permisos    RolPermiso[]
 
   @@map("roles")
+  @@schema("argentinos_del_sud")
+}
+
+// Qué permisos tiene cada rol. Baja lógica: quitar un permiso lo desactiva, no borra la fila.
+model RolPermiso {
+  rol_id  Int
+  permiso String  @db.VarChar(60)
+  activo  Boolean @default(true)
+  rol     Rol     @relation(fields: [rol_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@id([rol_id, permiso])
+  @@map("rol_permisos")
   @@schema("argentinos_del_sud")
 }
 

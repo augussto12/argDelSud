@@ -1,10 +1,10 @@
 import prisma from "../../prismaClient";
 import logger from "../../shared/utils/logger";
-import { ROL_PROFESOR } from "../../shared/middlewares/authMiddleware";
 
 /**
- * Un usuario con rol "profesor" ES un profesor: tiene su ficha (la de la pantalla
- * Profesores, a la que se le asignan los talleres). Nadie la vincula a mano.
+ * Un usuario cuyo rol ve "solo sus grupos" (alcance "asignados", como el rol profesor)
+ * ES un profesor: tiene su ficha (la de la pantalla Profesores, a la que se le asignan
+ * los talleres). Nadie la vincula a mano.
  *
  * Al asignar el rol:
  *  1. si el usuario ya tiene ficha, se conserva (y se reactiva si estaba dada de baja);
@@ -70,7 +70,7 @@ export async function asegurarPerfilDeProfesor(usuarioId: number): Promise<Resul
  */
 export async function completarPerfilesDeProfesores(): Promise<void> {
     const pendientes = await prisma.usuario.findMany({
-        where: { profesor_id: null, rol: { nombre: ROL_PROFESOR } },
+        where: { profesor_id: null, rol: { alcance: "asignados" } },
         select: { id: true, email: true },
     });
     for (const u of pendientes) {

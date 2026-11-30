@@ -6,6 +6,7 @@ import { useBecas } from './hooks/useBecas';
 import BecaFormModal from './components/BecaFormModal';
 import { fmtFecha, hoyISO } from '../../shared/utils/format';
 import type { Beca } from './hooks/useBecas';
+import { usePuede } from '../../shared/hooks/useAuthStore';
 
 /** Una beca activa puede estar vigente, todavía no haber empezado o ya haber vencido. */
 function estadoBeca(beca: Beca) {
@@ -19,6 +20,7 @@ function estadoBeca(beca: Beca) {
 
 export default function BecasPage() {
   const b = useBecas();
+  const puedeAsignar = usePuede('descuentos.asignar');
 
   return (
     <div className="animate-fadeIn">
@@ -27,11 +29,11 @@ export default function BecasPage() {
           <h1 className="text-2xl font-bold text-heading">Becas</h1>
           <p className="text-muted text-sm mt-0.5">Gestión de descuentos y becas por inscripción</p>
         </div>
-        <button onClick={b.openCreate}
+        {puedeAsignar && <button onClick={b.openCreate}
           className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-gradient-to-r from-accent-500 to-accent-400 hover:from-accent-600 hover:to-accent-500 text-white font-semibold rounded-xl shadow-lg shadow-accent-500/20 transition-all hover:-translate-y-0.5 cursor-pointer text-sm">
           <Plus className="w-4 h-4" />
           Nueva Beca
-        </button>
+        </button>}
       </div>
 
       {/* Filtro estado */}
@@ -68,7 +70,7 @@ export default function BecasPage() {
                   <p className="text-xs text-muted">DNI: {beca.inscripcion.alumno.dni}</p>
                   <p className="text-xs text-body mt-0.5">{beca.inscripcion.taller.nombre}</p>
                 </div>
-                <div className="flex gap-1 shrink-0">
+                {puedeAsignar && <div className="flex gap-1 shrink-0">
                   <button onClick={() => b.openEdit(beca)}
                     className="tap-target rounded-lg hover-surface transition-colors cursor-pointer" title="Editar" aria-label="Editar">
                     <Pencil className="w-4 h-4 text-muted" />
@@ -79,7 +81,7 @@ export default function BecasPage() {
                       <XCircle className="w-4 h-4 text-danger-500" />
                     </button>
                   )}
-                </div>
+                </div>}
               </div>
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-bold bg-accent-100 text-accent-700">
@@ -140,7 +142,7 @@ export default function BecasPage() {
                     <td className="px-4 py-3 text-center text-sm text-body whitespace-nowrap">{fmtFecha(beca.fecha_fin)}</td>
                     <td className="px-4 py-3 text-center">{estadoBeca(beca)}</td>
                     <td className="px-4 py-3 text-right">
-                      <div className="flex items-center justify-end gap-1">
+                      {puedeAsignar && <div className="flex items-center justify-end gap-1">
                         <button onClick={() => b.openEdit(beca)}
                           className="tap-target rounded-lg hover-surface transition-colors cursor-pointer" title="Editar" aria-label="Editar">
                           <Pencil className="w-4 h-4 text-muted" />
@@ -151,7 +153,7 @@ export default function BecasPage() {
                             <XCircle className="w-4 h-4 text-danger-500" />
                           </button>
                         )}
-                      </div>
+                      </div>}
                     </td>
                   </tr>
                 ))

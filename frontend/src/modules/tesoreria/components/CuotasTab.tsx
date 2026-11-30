@@ -1,3 +1,4 @@
+import { usePuede } from '../../../shared/hooks/useAuthStore';
 import { DollarSign, ChevronDown, Zap, Eye, CreditCard, Ban } from 'lucide-react';
 import TableLoader from '../../../shared/components/TableLoader';
 import TablePagination from '../../../shared/components/TablePagination';
@@ -43,6 +44,9 @@ export default function CuotasTab({
   page, setPage, pageSize, setPageSize,
   onGenerarMasivo, onOpenPago, onOpenDetalle, onAnular,
 }: Props) {
+  const puedeCobrar = usePuede('cuotas.cobrar');
+  const puedeAjustar = usePuede('cuotas.ajustar'); // generar las cuotas del mes y anular una cuota
+
   // Años disponibles: desde 2 atrás hasta el próximo (un campo libre permitía escribir "2" o dejarlo vacío)
   const anioActual = new Date().getFullYear();
   const anios = Array.from(new Set([anioActual - 2, anioActual - 1, anioActual, anioActual + 1, filtroAnio])).sort();
@@ -98,11 +102,11 @@ export default function CuotasTab({
             <ChevronDown className="absolute right-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted pointer-events-none" />
           </div>
         </div>
-        <button onClick={onGenerarMasivo} disabled={loadingAction}
+        {puedeAjustar && <button onClick={onGenerarMasivo} disabled={loadingAction}
           className="col-span-2 sm:col-span-1 inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-gradient-to-r from-accent-500 to-accent-400 hover:from-accent-600 hover:to-accent-500 text-white font-semibold rounded-xl shadow-lg shadow-accent-500/20 transition-all hover:-translate-y-0.5 cursor-pointer text-sm whitespace-nowrap disabled:opacity-50">
           <Zap className="w-4 h-4" />
           {loadingAction ? 'Generando...' : `Generar cuotas de ${MESES[filtroMes]}`}
-        </button>
+        </button>}
       </div>
 
       {/* Resumen del período */}
@@ -193,7 +197,7 @@ export default function CuotasTab({
                       <td className="px-4 py-3 text-center">{estadoBadge(c.estado)}</td>
                       <td className="px-4 py-3 text-right">
                         <div className="flex items-center justify-end gap-1">
-                          {c.estado === 'pendiente' && (
+                          {puedeCobrar && c.estado === 'pendiente' && (
                             <button onClick={() => onOpenPago(c)}
                               className="inline-flex items-center gap-1.5 px-3 min-h-[36px] rounded-lg bg-success-50 text-success-700 hover:bg-success-100 text-xs font-semibold transition-colors cursor-pointer" title="Registrar pago">
                               <CreditCard className="w-4 h-4" /> Cobrar
@@ -204,7 +208,7 @@ export default function CuotasTab({
                             <Eye className="w-4 h-4 text-muted" />
                           </button>
                           {/* Una cuota con pagos no se puede anular: primero hay que anular los pagos desde el detalle */}
-                          {c.estado === 'pendiente' && pagosVigentes(c.pagos).length === 0 && (
+                          {puedeAjustar && c.estado === 'pendiente' && pagosVigentes(c.pagos).length === 0 && (
                             <button onClick={() => onAnular(c.id)}
                               className="tap-target rounded-lg hover-surface transition-colors cursor-pointer" title="Anular cuota" aria-label="Anular cuota">
                               <Ban className="w-4 h-4 text-danger-400" />

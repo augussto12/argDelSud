@@ -26,8 +26,8 @@ export default function UsuarioFormModal({
   fieldErrors, setFieldErrors, loading,
   onClose, onSubmit,
 }: Props) {
-  // Un usuario con rol profesor ES un profesor: se le explica con qué cursos va a entrar
-  const esRolProfesor = roles.find(r => String(r.id) === form.rol_id)?.nombre === 'profesor';
+  // Un usuario cuyo rol ve "solo sus grupos" (como profesor) ES un profesor: se le explica con qué cursos va a entrar
+  const esRolProfesor = roles.find(r => String(r.id) === form.rol_id)?.alcance === 'asignados';
   const email = form.email.trim().toLowerCase();
   const yaCargado = email
     ? fichas.find(f => f.email?.toLowerCase() === email && (!f.usuario || f.usuario.id === editing?.id))

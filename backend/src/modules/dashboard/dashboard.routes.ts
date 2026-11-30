@@ -1,11 +1,11 @@
 import { Router } from "express";
 import { getStats, getRecaudacion, getCalendario } from "./dashboard.controller";
-import { authenticateToken, authorizeRole } from "../../shared/middlewares/authMiddleware";
+import { authenticateToken, requierePermiso } from "../../shared/middlewares/authMiddleware";
 
 const router = Router();
 
 router.use(authenticateToken);
-router.use(authorizeRole(["superadmin", "admin"]));
+router.use(requierePermiso("tablero.ver"));
 
 router.get("/stats", getStats);
 router.get("/recaudacion", getRecaudacion);

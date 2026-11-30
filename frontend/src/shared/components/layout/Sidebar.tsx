@@ -1,58 +1,19 @@
 import { NavLink, useLocation } from 'react-router-dom';
 import { useUIStore } from '../../hooks/useUIStore';
 import { useAuthStore } from '../../hooks/useAuthStore';
-import {
-  LayoutDashboard,
-  Users,
-  GraduationCap,
-  Building2,
-  ClipboardCheck,
-  DollarSign,
-  Award,
-  Shield,
-  LogOut,
-  ChevronLeft,
-  X,
-  ScrollText,
-  BarChart3,
-  Smartphone,
-  BookOpen,
-} from 'lucide-react';
+import { LogOut, ChevronLeft, X } from 'lucide-react';
 import escudo from '../../../assets/argdelsur.png';
 import type { User } from '../../types';
+import { seccionesDe, type Seccion } from '../../navegacion';
 
-interface NavItem {
-  to: string;
-  label: string;
-  icon: typeof LayoutDashboard;
-  roles?: string[]; // Si está definido, solo estos roles lo ven
-  labelProfesor?: string; // Cómo se llama la sección para un profesor
-}
-
-const allNavItems: NavItem[] = [
-  { to: '/', label: 'Dashboard', icon: LayoutDashboard, roles: ['superadmin', 'admin'] },
-  { to: '/mis-cursos', label: 'Mis cursos', icon: BookOpen, roles: ['profesor'] },
-  { to: '/alumnos', label: 'Alumnos', icon: Users, labelProfesor: 'Mis alumnos' },
-  { to: '/profesores', label: 'Profesores', icon: GraduationCap, roles: ['superadmin', 'admin'] },
-  { to: '/talleres', label: 'Talleres', icon: Building2, roles: ['superadmin', 'admin'] },
-  { to: '/asistencia', label: 'Asistencia', icon: ClipboardCheck, labelProfesor: 'Pasar lista' },
-  { to: '/tesoreria', label: 'Tesorería', icon: DollarSign, roles: ['superadmin', 'admin'] },
-  { to: '/becas', label: 'Becas', icon: Award, roles: ['superadmin', 'admin'] },
-  { to: '/metricas', label: 'Métricas', icon: BarChart3, roles: ['superadmin', 'admin'] },
-  { to: '/portal-admin', label: 'Portal del Socio', icon: Smartphone, roles: ['superadmin', 'admin'] },
-  { to: '/auditoria', label: 'Auditoría', icon: ScrollText, roles: ['superadmin'] },
-  { to: '/usuarios', label: 'Usuarios', icon: Shield, roles: ['superadmin'] },
-];
 
 export default function Sidebar() {
   const { sidebarOpen, toggleSidebar, mobileSidebarOpen, closeMobileSidebar } = useUIStore();
   const { user, logout } = useAuthStore();
   const location = useLocation();
 
-  // Filtrar items por rol del usuario
-  const navItems = allNavItems
-    .filter(item => !item.roles || (user?.rol && item.roles.includes(user.rol)))
-    .map(item => (user?.rol === 'profesor' && item.labelProfesor ? { ...item, label: item.labelProfesor } : item));
+  // Las secciones a las que este usuario puede entrar (shared/navegacion.ts)
+  const navItems = seccionesDe(user);
 
   // Desktop sidebar width: open=256px, collapsed=72px
   // Mobile: full overlay drawer
@@ -122,7 +83,7 @@ export default function Sidebar() {
 }
 
 /* ─── Shared Nav List ─── */
-function NavList({ items, expanded, location, onNavClick }: { items: NavItem[]; expanded: boolean; location: ReturnType<typeof useLocation>; onNavClick?: () => void }) {
+function NavList({ items, expanded, location, onNavClick }: { items: Seccion[]; expanded: boolean; location: ReturnType<typeof useLocation>; onNavClick?: () => void }) {
   return (
     <nav className="flex-1 py-4 px-3 overflow-y-auto space-y-1">
       {expanded && (

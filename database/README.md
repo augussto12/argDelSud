@@ -16,6 +16,7 @@ database/
 ├── 06_baja_logica.sql  ← Columnas de baja lógica en pagos y horarios (para bases ya creadas)
 ├── 07_portal_socio.sql ← Portal del socio: rol "socio", accesos de familias y novedades
 ├── 08_profesor_usuario.sql ← Vincula cada usuario profesor con su ficha (ve solo sus cursos)
+├── 09_roles_permisos.sql ← Roles configurables: permisos de cada rol (pantalla "Roles y permisos")
 └── 99_drop_all.sql     ← ⚠️ Elimina todo (solo en dev)
 ```
 
@@ -30,7 +31,10 @@ psql -U user -d mydb -f database/05_audit_logs.sql
 psql -U user -d mydb -f database/07_portal_socio.sql
 psql -U user -d mydb -f database/08_profesor_usuario.sql
 psql -U user -d mydb -f database/03_seed.sql
+psql -U user -d mydb -f database/09_roles_permisos.sql
 ```
+
+El **09** va después del seed: les carga los permisos a los roles que el seed crea.
 
 ### Actualizar una base que ya existe
 
@@ -41,9 +45,11 @@ Si la base se creó antes de la baja lógica de pagos y horarios, hay que correr
 psql -U user -d mydb -f database/06_baja_logica.sql
 psql -U user -d mydb -f database/07_portal_socio.sql
 psql -U user -d mydb -f database/08_profesor_usuario.sql
+psql -U user -d mydb -f database/09_roles_permisos.sql
 ```
 
-- **06** y **08** son obligatorios: sin ellos el backend no arranca.
+- **06**, **08** y **09** son obligatorios: sin ellos el backend no arranca.
+- **09** deja a los roles que ya existen con los mismos permisos que tenían: nadie nota diferencia al actualizar.
 - **07** habilita el Portal del Socio. Si no se corre, el resto del sistema funciona igual y el portal avisa que falta.
   Si la aplicación se conecta con un usuario que no es el dueño de las tablas, descomentar los `GRANT` del final del script.
 

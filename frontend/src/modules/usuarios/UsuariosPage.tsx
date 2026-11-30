@@ -4,7 +4,7 @@ import TableLoader from '../../shared/components/TableLoader';
 import TablePagination from '../../shared/components/TablePagination';
 import { useUsuarios, type Usuario } from './hooks/useUsuarios';
 import UsuarioFormModal from './components/UsuarioFormModal';
-import { useAuthStore } from '../../shared/hooks/useAuthStore';
+import { useAuthStore, usePuede } from '../../shared/hooks/useAuthStore';
 import { fmtFechaDeTimestamp, capitalizar } from '../../shared/utils/format';
 
 const rolBadge = (rol: string) => {
@@ -20,9 +20,9 @@ const rolBadge = (rol: string) => {
   );
 };
 
-/** Para un usuario con rol profesor: cuántos cursos dicta. */
+/** Para un usuario cuyo rol ve "sus grupos" (como profesor): cuántos cursos dicta. */
 const cursosDe = (usr: Usuario) => {
-  if (usr.rol.nombre !== 'profesor' || !usr.profesor) return '';
+  if (usr.rol.alcance !== 'asignados' || !usr.profesor) return '';
   const n = usr.profesor._count.talleres;
   return n === 0 ? 'Sin cursos' : n === 1 ? '1 curso' : `${n} cursos`;
 };
@@ -30,6 +30,7 @@ const cursosDe = (usr: Usuario) => {
 export default function UsuariosPage() {
   const u = useUsuarios();
   const yo = useAuthStore((s) => s.user);
+  const puedeGestionar = usePuede('usuarios.gestionar');
 
   return (
     <div className="animate-fadeIn">
@@ -38,11 +39,11 @@ export default function UsuariosPage() {
           <h1 className="text-2xl font-bold text-heading">Usuarios</h1>
           <p className="text-muted text-sm mt-0.5">Quiénes pueden ingresar al sistema y con qué permisos</p>
         </div>
-        <button onClick={u.openCreate}
+        {puedeGestionar && <button onClick={u.openCreate}
           className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-gradient-to-r from-accent-500 to-accent-400 hover:from-accent-600 hover:to-accent-500 text-white font-semibold rounded-xl shadow-lg shadow-accent-500/20 transition-all hover:-translate-y-0.5 cursor-pointer text-sm">
           <Plus className="w-4 h-4" />
           Nuevo Usuario
-        </button>
+        </button>}
       </div>
 
       <div className="relative max-w-md mb-5">
@@ -68,7 +69,7 @@ export default function UsuariosPage() {
                   <p className="font-semibold text-heading truncate">{usr.nombre}{usr.id === yo?.id && <span className="ml-1.5 text-xs font-medium text-muted">(vos)</span>}</p>
                   <p className="text-xs text-muted truncate">{usr.email}</p>
                 </div>
-                <div className="flex gap-1 shrink-0">
+                {puedeGestionar && <div className="flex gap-1 shrink-0">
                   <button onClick={() => u.openEdit(usr)}
                     className="tap-target rounded-lg text-accent-400 hover-surface transition-colors cursor-pointer" title="Editar" aria-label="Editar">
                     <Pencil size={18} />
@@ -85,7 +86,7 @@ export default function UsuariosPage() {
                       <RotateCcw size={18} />
                     </button>
                   )}
-                </div>
+                </div>}
               </div>
               <div className="flex items-center gap-2">
                 {rolBadge(usr.rol.nombre)}
@@ -143,7 +144,7 @@ export default function UsuariosPage() {
                     </td>
                     <td className="px-4 py-3 text-center text-sm text-muted">{fmtFechaDeTimestamp(usr.creado_at)}</td>
                     <td className="px-4 py-3 text-right">
-                      <div className="flex items-center justify-end gap-1">
+                      {puedeGestionar && <div className="flex items-center justify-end gap-1">
                         <button onClick={() => u.openEdit(usr)}
                           className="tap-target rounded-lg hover-surface transition-colors cursor-pointer" title="Editar" aria-label="Editar">
                           <Pencil className="w-4 h-4 text-accent-400" />
@@ -160,7 +161,7 @@ export default function UsuariosPage() {
                             <RotateCcw size={14} /> Reactivar
                           </button>
                         )}
-                      </div>
+                      </div>}
                     </td>
                   </tr>
                 ))

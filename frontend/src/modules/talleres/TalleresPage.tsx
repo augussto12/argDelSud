@@ -2,7 +2,7 @@ import { Search, Building2, Clock, User, Plus, Pencil, Ban, Eye, UserPlus, Rotat
 import Spinner from '../../shared/components/Spinner';
 import TablePagination from '../../shared/components/TablePagination';
 import EstadoFiltro from '../../shared/components/EstadoFiltro';
-import { useEsAdmin } from '../../shared/hooks/useAuthStore';
+import { usePuede } from '../../shared/hooks/useAuthStore';
 import { fmtHora, fmtMoney } from '../../shared/utils/format';
 import { useTalleres } from './hooks/useTalleres';
 import TallerFormModal from './components/TallerFormModal';
@@ -11,7 +11,9 @@ import InscribirAlumnoModal from './components/InscribirAlumnoModal';
 
 export default function TalleresPage() {
   const t = useTalleres();
-  const esAdmin = useEsAdmin();
+  // Alta, edición y baja de talleres; inscribir alumnos es un permiso aparte
+  const esAdmin = usePuede('actividades.gestionar');
+  const puedeInscribir = usePuede('actividades.inscribir');
 
   const vacio = t.errorCarga
     ? t.errorCarga
@@ -176,7 +178,7 @@ export default function TalleresPage() {
       {t.showDetalle && t.detalleTaller && (
         <TallerDetalleModal
           taller={t.detalleTaller}
-          esAdmin={esAdmin}
+          esAdmin={puedeInscribir}
           onClose={() => t.setShowDetalle(false)}
           onInscribir={t.openInscribir}
           onDesinscribir={t.handleDesinscribir}

@@ -1,8 +1,15 @@
+import type { Alcance, Permiso } from '../permisos';
+
 export interface User {
   id: number;
   nombre: string;
   email: string;
+  /** Nombre del rol. Se usa para mostrarlo; lo que el usuario puede hacer sale de `permisos`. */
   rol: string;
+  /** Permisos efectivos del usuario (los de su rol). */
+  permisos: Permiso[];
+  /** "todo" = ve todo el club · "asignados" = ve solo sus talleres y sus alumnos. */
+  alcance: Alcance;
 }
 
 export interface Alumno {

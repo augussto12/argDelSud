@@ -1,19 +1,22 @@
 import { Prisma } from "@prisma/client";
 import prisma from "../../prismaClient";
-import { AuthRequest, ROL_PROFESOR } from "../middlewares/authMiddleware";
+import { AuthRequest } from "../middlewares/authMiddleware";
 import { HttpError } from "./httpError";
 
 /**
- * Alcance de un usuario con rol "profesor".
+ * Alcance de los usuarios cuyo rol ve "solo sus grupos" (alcance "asignados"), como el
+ * rol profesor que viene con el sistema.
  *
- * Un profesor ve únicamente los talleres que dicta y los alumnos inscriptos en ellos.
- * Administración (admin / superadmin) no tiene restricción: estos filtros devuelven {}.
+ * Ven únicamente los talleres que dictan y los alumnos inscriptos en ellos.
+ * Un rol con alcance "todo" no tiene restricción: estos filtros devuelven {}.
  *
- * Un profesor cuyo usuario todavía no fue vinculado a una ficha no ve nada
- * (se vincula desde la pantalla Usuarios).
+ * El alcance es independiente de los permisos: los permisos dicen qué puede hacer,
+ * el alcance dice sobre qué datos.
+ *
+ * Un usuario con alcance "asignados" que todavía no tiene ficha de profesor no ve nada.
  */
 
-export const esProfesor = (req: AuthRequest): boolean => req.user?.rol === ROL_PROFESOR;
+export const esProfesor = (req: AuthRequest): boolean => req.user?.alcance === "asignados";
 
 /** Id de profesor para filtrar. -1 nunca coincide con una fila: "sin vincular" = no ve nada. */
 const idPropio = (req: AuthRequest): number => req.user?.profesorId ?? -1;

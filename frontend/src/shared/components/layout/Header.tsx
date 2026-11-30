@@ -3,28 +3,16 @@ import { useLocation } from 'react-router-dom';
 import { useUIStore } from '../../hooks/useUIStore';
 import { useAuthStore } from '../../hooks/useAuthStore';
 import { Menu, Moon, Sun, ChevronRight } from 'lucide-react';
-
-const routeLabels: Record<string, string> = {
-  '/': 'Dashboard',
-  '/mis-cursos': 'Mis cursos',
-  '/alumnos': 'Alumnos',
-  '/profesores': 'Profesores',
-  '/talleres': 'Talleres',
-  '/asistencia': 'Asistencia',
-  '/tesoreria': 'Tesorería',
-  '/becas': 'Becas',
-  '/metricas': 'Métricas',
-  '/portal-admin': 'Portal del Socio',
-  '/auditoria': 'Auditoría',
-  '/usuarios': 'Usuarios',
-};
+import { SECCIONES, seccionesDe } from '../../navegacion';
 
 export default function Header() {
   const { toggleMobileSidebar, theme, toggleTheme } = useUIStore();
   const { user } = useAuthStore();
   const location = useLocation();
 
-  const currentLabel = routeLabels[location.pathname] || 'Página';
+  // El nombre de la sección sale de la misma lista que arma el menú (shared/navegacion.ts)
+  const esEsta = (s: { to: string }) => s.to === location.pathname;
+  const currentLabel = (seccionesDe(user).find(esEsta) ?? SECCIONES.find(esEsta))?.label ?? 'Página';
 
   // Título de la pestaña según la sección
   useEffect(() => {

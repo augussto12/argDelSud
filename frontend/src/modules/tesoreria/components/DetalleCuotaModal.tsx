@@ -1,3 +1,4 @@
+import { usePuede } from '../../../shared/hooks/useAuthStore';
 import Modal from '../../../shared/components/Modal';
 import type { Cuota } from '../types';
 import { MESES, METODO_ICONS, METODO_LABELS, fmtMoney, estadoBadge, saldoDeCuota } from '../types';
@@ -12,6 +13,8 @@ interface Props {
 }
 
 export default function DetalleCuotaModal({ cuota, onClose, onPagar, onAnularPago }: Props) {
+  const puedeCobrar = usePuede('cuotas.cobrar');
+  const puedeAnular = usePuede('cuotas.anular_cobro');
   const { abonado, saldo } = saldoDeCuota(cuota);
   const tieneDescuento = parseFloat(cuota.descuento_aplicado) > 0;
 
@@ -77,7 +80,7 @@ export default function DetalleCuotaModal({ cuota, onClose, onPagar, onAnularPag
                     <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-danger-100 text-danger-700">Anulado</span>
                     {p.anulado_at && <span className="block text-[11px] text-muted mt-0.5">{fmtFechaDeTimestamp(p.anulado_at)}</span>}
                   </span>
-                ) : cuota.estado !== 'anulada' && (
+                ) : puedeAnular && cuota.estado !== 'anulada' && (
                   <button onClick={() => onAnularPago(p.id)}
                     className="inline-flex items-center gap-1.5 px-2.5 min-h-[36px] rounded-lg text-xs font-semibold text-danger-500 hover-surface transition-colors cursor-pointer shrink-0" title="Anular este pago (si se cargó por error)">
                     <Undo2 className="w-4 h-4" /> Anular
@@ -90,7 +93,7 @@ export default function DetalleCuotaModal({ cuota, onClose, onPagar, onAnularPag
       )}
 
       <div className="flex gap-3 mt-6">
-        {cuota.estado === 'pendiente' && (
+        {puedeCobrar && cuota.estado === 'pendiente' && (
           <button onClick={onPagar} className="flex-1 py-2.5 rounded-xl bg-success-500 hover:bg-success-600 text-white font-semibold transition-colors cursor-pointer text-sm">
             Registrar Pago
           </button>

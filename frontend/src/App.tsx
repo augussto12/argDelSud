@@ -1,7 +1,8 @@
 import { useEffect, lazy, Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
-import { WifiOff, RefreshCw } from 'lucide-react';
-import { useAuthStore, homeDelRol, ROLES_ADMIN, ROLES_STAFF, ROL_SOCIO, ROL_PROFESOR } from './shared/hooks/useAuthStore';
+import { WifiOff, RefreshCw, ShieldOff, LogOut } from 'lucide-react';
+import { useAuthStore } from './shared/hooks/useAuthStore';
+import { SECCIONES, ROL_SOCIO, RUTA_SIN_ACCESO, homeDeUsuario, puedeEntrar } from './shared/navegacion';
 import MainLayout from './shared/components/layout/MainLayout';
 import PageLoader from './shared/components/PageLoader';
 import ErrorBoundary from './shared/components/ErrorBoundary';
@@ -16,6 +17,7 @@ const AsistenciaPage = lazy(() => import('./modules/asistencia/AsistenciaPage'))
 const TesoreriaPage = lazy(() => import('./modules/tesoreria/TesoreriaPage'));
 const BecasPage = lazy(() => import('./modules/becas/BecasPage'));
 const UsuariosPage = lazy(() => import('./modules/usuarios/UsuariosPage'));
+const RolesPage = lazy(() => import('./modules/roles/RolesPage'));
 const AuditoriaPage = lazy(() => import('./modules/auditoria/AuditoriaPage'));
 const MetricasPage = lazy(() => import('./modules/metricas/MetricasPage'));
 const PortalAdminPage = lazy(() => import('./modules/portalAdmin/PortalAdminPage'));
@@ -59,12 +61,46 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
-/** Restringe una ruta por rol. Si el rol no alcanza, manda a la pantalla inicial de ESE rol. */
-function RoleRoute({ roles, children }: { roles: string[]; children: React.ReactNode }) {
+/**
+ * Restringe una ruta a quien puede entrar a esa sección (según los permisos y el alcance
+ * de su rol; ver shared/navegacion.ts). Si no puede, lo manda a SU pantalla inicial.
+ * Es comodidad: el servidor vuelve a verificar cada pedido.
+ */
+function Seccion({ to, children }: { to: string; children: React.ReactNode }) {
   const user = useAuthStore((s) => s.user);
   if (!user) return <PageLoader />;
-  if (!roles.includes(user.rol)) return <Navigate to={homeDelRol(user.rol)} replace />;
+  const seccion = SECCIONES.find((s) => s.to === to);
+  if (!seccion || !puedeEntrar(user, seccion)) return <Navigate to={homeDeUsuario(user)} replace />;
   return <>{children}</>;
+}
+
+/** El portal es solo para las familias (rol del sistema "socio"). */
+function SoloSocio({ children }: { children: React.ReactNode }) {
+  const user = useAuthStore((s) => s.user);
+  if (!user) return <PageLoader />;
+  if (user.rol !== ROL_SOCIO) return <Navigate to={homeDeUsuario(user)} replace />;
+  return <>{children}</>;
+}
+
+/** Usuario con sesión pero con un rol sin permisos (o dado de baja). */
+function SinAcceso() {
+  const { user, logout } = useAuthStore();
+  if (user && homeDeUsuario(user) !== RUTA_SIN_ACCESO) return <Navigate to={homeDeUsuario(user)} replace />;
+  return (
+    <PantallaCompleta>
+      <div className="text-center max-w-sm">
+        <div className="w-14 h-14 rounded-full bg-warning-100 text-warning-600 flex items-center justify-center mx-auto mb-4">
+          <ShieldOff size={26} />
+        </div>
+        <h2 className="text-lg font-bold text-heading mb-1">Tu usuario todavía no tiene permisos</h2>
+        <p className="text-sm text-muted mb-5">Pedile a la administración del club que te asigne un rol con acceso.</p>
+        <button onClick={logout}
+          className="inline-flex items-center gap-2 px-5 py-2.5 bg-accent-500 hover:bg-accent-600 text-white font-semibold rounded-xl transition-colors cursor-pointer text-sm">
+          <LogOut size={16} /> Cerrar sesión
+        </button>
+      </div>
+    </PantallaCompleta>
+  );
 }
 
 export default function App() {
@@ -87,10 +123,13 @@ export default function App() {
           <Route path="/portal" element={
             <ProtectedRoute>
               <ErrorBoundary>
-                <RoleRoute roles={[ROL_SOCIO]}><PortalPage /></RoleRoute>
+                <SoloSocio><PortalPage /></SoloSocio>
               </ErrorBoundary>
             </ProtectedRoute>
           } />
+
+          <Route path={RUTA_SIN_ACCESO} element={<ProtectedRoute><SinAcceso /></ProtectedRoute>} />
+
           <Route
             element={
               <ProtectedRoute>
@@ -100,26 +139,20 @@ export default function App() {
               </ProtectedRoute>
             }
           >
-            {/* Acceso: admin + superadmin (un profesor arranca en Mis cursos) */}
-            <Route path="/" element={<RoleRoute roles={ROLES_ADMIN}><DashboardPage /></RoleRoute>} />
-            <Route path="/tesoreria" element={<RoleRoute roles={ROLES_ADMIN}><TesoreriaPage /></RoleRoute>} />
-            <Route path="/becas" element={<RoleRoute roles={ROLES_ADMIN}><BecasPage /></RoleRoute>} />
-            <Route path="/metricas" element={<RoleRoute roles={ROLES_ADMIN}><MetricasPage /></RoleRoute>} />
-            <Route path="/portal-admin" element={<RoleRoute roles={ROLES_ADMIN}><PortalAdminPage /></RoleRoute>} />
-            <Route path="/profesores" element={<RoleRoute roles={ROLES_ADMIN}><ProfesoresPage /></RoleRoute>} />
-            <Route path="/talleres" element={<RoleRoute roles={ROLES_ADMIN}><TalleresPage /></RoleRoute>} />
-
-            {/* Acceso: solo profesores (su pantalla de inicio) */}
-            <Route path="/mis-cursos" element={<RoleRoute roles={[ROL_PROFESOR]}><MisCursosPage /></RoleRoute>} />
-
-            {/* Acceso: todo el personal del club (un socio no entra acá).
-                A un profesor el servidor le muestra solo sus cursos y sus alumnos. */}
-            <Route path="/alumnos" element={<RoleRoute roles={ROLES_STAFF}><AlumnosPage /></RoleRoute>} />
-            <Route path="/asistencia" element={<RoleRoute roles={ROLES_STAFF}><AsistenciaPage /></RoleRoute>} />
-
-            {/* Acceso: solo superadmin */}
-            <Route path="/auditoria" element={<RoleRoute roles={['superadmin']}><AuditoriaPage /></RoleRoute>} />
-            <Route path="/usuarios" element={<RoleRoute roles={['superadmin']}><UsuariosPage /></RoleRoute>} />
+            {/* Qué hace falta para entrar a cada una está en shared/navegacion.ts */}
+            <Route path="/" element={<Seccion to="/"><DashboardPage /></Seccion>} />
+            <Route path="/mis-cursos" element={<Seccion to="/mis-cursos"><MisCursosPage /></Seccion>} />
+            <Route path="/alumnos" element={<Seccion to="/alumnos"><AlumnosPage /></Seccion>} />
+            <Route path="/profesores" element={<Seccion to="/profesores"><ProfesoresPage /></Seccion>} />
+            <Route path="/talleres" element={<Seccion to="/talleres"><TalleresPage /></Seccion>} />
+            <Route path="/asistencia" element={<Seccion to="/asistencia"><AsistenciaPage /></Seccion>} />
+            <Route path="/tesoreria" element={<Seccion to="/tesoreria"><TesoreriaPage /></Seccion>} />
+            <Route path="/becas" element={<Seccion to="/becas"><BecasPage /></Seccion>} />
+            <Route path="/metricas" element={<Seccion to="/metricas"><MetricasPage /></Seccion>} />
+            <Route path="/portal-admin" element={<Seccion to="/portal-admin"><PortalAdminPage /></Seccion>} />
+            <Route path="/auditoria" element={<Seccion to="/auditoria"><AuditoriaPage /></Seccion>} />
+            <Route path="/usuarios" element={<Seccion to="/usuarios"><UsuariosPage /></Seccion>} />
+            <Route path="/roles" element={<Seccion to="/roles"><RolesPage /></Seccion>} />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

@@ -8,13 +8,14 @@ import TablePagination from '../../shared/components/TablePagination';
 import EstadoFiltro from '../../shared/components/EstadoFiltro';
 import { useToastStore } from '../../shared/hooks/useToastStore';
 import { showConfirm } from '../../shared/hooks/useConfirmStore';
-import { useEsAdmin } from '../../shared/hooks/useAuthStore';
+import { usePuede } from '../../shared/hooks/useAuthStore';
 import { useDebounce } from '../../shared/hooks/useDebounce';
 import { getErrorMessage } from '../../shared/utils/apiError';
 import ProfesorFormModal from './components/ProfesorFormModal';
 
 export default function ProfesoresPage() {
-  const esAdmin = useEsAdmin();
+  // Alta, edición y baja de profesores
+  const esAdmin = usePuede('personal.gestionar');
   const [profesores, setProfesores] = useState<Profesor[]>([]);
   const [search, setSearch] = useState('');
   const [verActivos, setVerActivos] = useState(true);

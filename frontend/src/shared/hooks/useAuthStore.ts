@@ -2,6 +2,8 @@ import { create } from 'zustand';
 import type { User } from '../types';
 import api, { setOnSesionExpirada } from '../api/client';
 import { getErrorMessage } from '../utils/apiError';
+import { tienePermiso } from '../navegacion';
+import type { Permiso } from '../permisos';
 
 /**
  * Estado de la sesión:
@@ -89,26 +91,14 @@ setOnSesionExpirada(() => {
   });
 });
 
-/** Roles con acceso a administración (alta/baja/edición, tesorería, métricas). */
-export const ROLES_ADMIN = ['superadmin', 'admin'];
+/**
+ * ¿El usuario actual tiene este permiso? Sirve para mostrar u ocultar botones.
+ * Es comodidad: quien decide si algo se puede hacer es siempre el servidor.
+ */
+export const usePuede = (permiso: Permiso) => useAuthStore((s) => tienePermiso(s.user, permiso));
 
-/** Personal del club. El rol "socio" queda afuera: solo usa el portal. */
-export const ROLES_STAFF = ['superadmin', 'admin', 'profesor'];
-
-/** Usuarios del portal del socio (familias). */
-export const ROL_SOCIO = 'socio';
-
-/** Un usuario con este rol ES un profesor: ve solo sus cursos y sus alumnos. */
-export const ROL_PROFESOR = 'profesor';
-
-/** ¿El usuario actual puede crear/editar/desactivar registros? (un profesor solo consulta y pasa lista) */
-export const useEsAdmin = () => useAuthStore((s) => Boolean(s.user && ROLES_ADMIN.includes(s.user.rol)));
-
-export const useEsProfesor = () => useAuthStore((s) => s.user?.rol === ROL_PROFESOR);
-
-/** Pantalla inicial según el rol: admin al Dashboard, profesor a sus cursos, socio a su portal. */
-export const homeDelRol = (rol?: string) => {
-  if (rol === ROL_SOCIO) return '/portal';
-  if (rol === ROL_PROFESOR) return '/mis-cursos';
-  return rol && ROLES_ADMIN.includes(rol) ? '/' : '/asistencia';
-};
+/**
+ * ¿El usuario ve solo sus grupos (como un profesor)? Cambia los textos de las pantallas:
+ * "Mis alumnos", "Pasar lista", "tus cursos".
+ */
+export const useEsProfesor = () => useAuthStore((s) => s.user?.alcance === 'asignados');

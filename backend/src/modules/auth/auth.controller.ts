@@ -2,7 +2,7 @@ import { Response } from "express";
 import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
 import prisma from "../../prismaClient";
-import { AuthRequest } from "../../shared/middlewares/authMiddleware";
+import { AuthRequest, SELECT_ACCESO_ROL, accesoDeRol } from "../../shared/middlewares/authMiddleware";
 import { auditLog } from "../../shared/utils/auditLog";
 import { config } from "../../shared/config/app.config";
 import { handleError } from "../../shared/utils/httpError";
@@ -14,7 +14,7 @@ export const login = async (req: AuthRequest, res: Response): Promise<void> => {
         // Búsqueda sin distinguir mayúsculas: "Admin@club.com" y "admin@club.com" son el mismo usuario
         const usuario = await prisma.usuario.findFirst({
             where: { email: { equals: email, mode: "insensitive" } },
-            include: { rol: true },
+            include: { rol: { select: SELECT_ACCESO_ROL } },
         });
 
         if (!usuario || !usuario.activo) {
@@ -34,8 +34,10 @@ export const login = async (req: AuthRequest, res: Response): Promise<void> => {
             { expiresIn: config.jwt.expiresIn, algorithm: config.jwt.algorithm }
         );
 
+        const acceso = accesoDeRol(usuario.rol);
+
         // Simular user en req para el auditLog
-        req.user = { id: usuario.id, email: usuario.email, rol: usuario.rol.nombre };
+        req.user = { id: usuario.id, email: usuario.email, rol: usuario.rol.nombre, profesorId: usuario.profesor_id, ...acceso };
         await auditLog({ req, accion: 'login', entidad: 'usuario', entidad_id: usuario.id, detalle: { email: usuario.email } });
 
         res.json({
@@ -46,6 +48,9 @@ export const login = async (req: AuthRequest, res: Response): Promise<void> => {
                 nombre: usuario.nombre,
                 email: usuario.email,
                 rol: usuario.rol.nombre,
+                // El frontend los usa para armar el menú; quien decide siempre es el servidor
+                permisos: [...acceso.permisos],
+                alcance: acceso.alcance,
             },
         });
     } catch (err) {
@@ -62,7 +67,7 @@ export const me = async (req: AuthRequest, res: Response): Promise<void> => {
 
         const usuario = await prisma.usuario.findUnique({
             where: { id: req.user.id },
-            include: { rol: true },
+            include: { rol: { select: SELECT_ACCESO_ROL } },
         });
 
         if (!usuario || !usuario.activo) {
@@ -77,6 +82,8 @@ export const me = async (req: AuthRequest, res: Response): Promise<void> => {
                 nombre: usuario.nombre,
                 email: usuario.email,
                 rol: usuario.rol.nombre,
+                permisos: [...req.user.permisos],
+                alcance: req.user.alcance,
             },
         });
     } catch (err) {

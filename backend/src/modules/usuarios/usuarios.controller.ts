@@ -1,13 +1,12 @@
 import { Response } from "express";
 import bcrypt from "bcrypt";
 import prisma from "../../prismaClient";
-import { AuthRequest } from "../../shared/middlewares/authMiddleware";
+import { AuthRequest, ROL_SOCIO, ROL_SUPERADMIN } from "../../shared/middlewares/authMiddleware";
 import { auditLog } from "../../shared/utils/auditLog";
 import { parseId } from "../../shared/utils/parseId";
 import { handleError, HttpError } from "../../shared/utils/httpError";
 import { queryBool, queryString } from "../../shared/utils/parseQuery";
 import { config } from "../../shared/config/app.config";
-import { ROL_PROFESOR } from "../../shared/middlewares/authMiddleware";
 import { asegurarPerfilDeProfesor, ResultadoPerfil } from "./perfilProfesor";
 
 const ERRORES = {
@@ -22,8 +21,8 @@ const SELECT_USUARIO = {
     email: true,
     activo: true,
     creado_at: true,
-    rol: { select: { id: true, nombre: true } },
-    // Solo los usuarios con rol profesor: su ficha y cuántos talleres activos dicta
+    rol: { select: { id: true, nombre: true, alcance: true } },
+    // Solo los usuarios que trabajan con sus grupos (rol con alcance "asignados"): su ficha y cuántos talleres activos dictan
     profesor: {
         select: {
             id: true, nombre: true, apellido: true,
@@ -40,12 +39,39 @@ async function verificarEmailLibre(email: string, exceptoId?: number): Promise<v
     if (existente) throw new HttpError(409, ERRORES.conflict);
 }
 
-async function verificarRol(rolId: number): Promise<void> {
-    const rol = await prisma.rol.findUnique({ where: { id: rolId }, select: { id: true, nombre: true } });
+const SELECT_ROL_ASIGNABLE = {
+    id: true, nombre: true, activo: true, alcance: true,
+    permisos: { where: { activo: true }, select: { permiso: true } },
+} as const;
+
+/**
+ * Sin escalada de permisos: nadie administra a quien puede más que él. No le asigna ese
+ * rol a nadie, ni le cambia la contraseña o los datos a un usuario que lo tiene.
+ * Superadmin no tiene este límite.
+ */
+function exigirRolAlAlcance(req: AuthRequest, rol: { nombre: string; permisos: { permiso: string }[] }, mensaje: string): void {
+    if (req.user?.rol === ROL_SUPERADMIN) return;
+    const propios: ReadonlySet<string> = req.user?.permisos ?? new Set<string>();
+    const excede = rol.nombre === ROL_SUPERADMIN || rol.permisos.some((p) => !propios.has(p.permiso));
+    if (excede) throw new HttpError(403, mensaje);
+}
+
+async function verificarRol(req: AuthRequest, rolId: number): Promise<void> {
+    const rol = await prisma.rol.findUnique({ where: { id: rolId }, select: SELECT_ROL_ASIGNABLE });
     if (!rol) throw new HttpError(400, ERRORES.invalidReference);
-    if (rol.nombre === "socio") {
+    if (rol.nombre === ROL_SOCIO) {
         throw new HttpError(400, "Los accesos de socios se crean desde \"Portal del Socio\", vinculados a sus alumnos.");
     }
+    if (!rol.activo) throw new HttpError(400, "Ese rol está dado de baja. Elegí otro.");
+    exigirRolAlAlcance(req, rol, "No podés asignar un rol con más permisos que los tuyos.");
+}
+
+/** Corta si quien hace el pedido intenta modificar a un usuario con más permisos que él. */
+async function verificarPuedeAdministrar(req: AuthRequest, usuarioId: number): Promise<void> {
+    if (req.user?.rol === ROL_SUPERADMIN) return;
+    const objetivo = await prisma.usuario.findUnique({ where: { id: usuarioId }, select: { rol: { select: SELECT_ROL_ASIGNABLE } } });
+    if (!objetivo) return; // el 404 lo informa quien llama
+    exigirRolAlAlcance(req, objetivo.rol, "No podés modificar a un usuario con más permisos que los tuyos.");
 }
 
 /** El sistema nunca puede quedarse sin un superadmin activo (nadie podría administrar usuarios). */
@@ -72,7 +98,7 @@ export const getUsuarios = async (req: AuthRequest, res: Response): Promise<void
         const activo = queryBool(req.query.activo);
 
         // Los usuarios del portal (rol socio) se administran en "Portal del Socio", no acá
-        const where: any = { rol: { nombre: { not: "socio" } } };
+        const where: any = { rol: { nombre: { not: ROL_SOCIO } } };
         if (activo !== undefined) where.activo = activo;
         if (search) {
             where.OR = [
@@ -117,18 +143,18 @@ export const createUsuario = async (req: AuthRequest, res: Response): Promise<vo
         const { nombre, email, password, rol_id } = req.body;
 
         await verificarEmailLibre(email);
-        await verificarRol(rol_id);
+        await verificarRol(req, rol_id);
 
         const hashedPassword = await bcrypt.hash(password, config.bcrypt.saltRounds);
 
         const creado = await prisma.usuario.create({
             data: { nombre, email, password: hashedPassword, rol_id },
-            select: { id: true, rol: { select: { nombre: true } } },
+            select: { id: true, rol: { select: { nombre: true, alcance: true } } },
         });
 
-        // Un usuario con rol profesor ES un profesor: se le asocia o se le crea la ficha
+        // Un usuario cuyo rol ve "solo sus grupos" (como profesor) necesita su ficha: se le asocia o se le crea
         let perfilProfesor: ResultadoPerfil | undefined;
-        if (creado.rol.nombre === ROL_PROFESOR) perfilProfesor = await asegurarPerfilDeProfesor(creado.id);
+        if (creado.rol.alcance === "asignados") perfilProfesor = await asegurarPerfilDeProfesor(creado.id);
 
         const usuario = await prisma.usuario.findUniqueOrThrow({ where: { id: creado.id }, select: SELECT_USUARIO });
 
@@ -152,6 +178,7 @@ export const updateUsuario = async (req: AuthRequest, res: Response): Promise<vo
 
         const actual = await prisma.usuario.findUnique({ where: { id }, select: { id: true, rol_id: true, activo: true } });
         if (!actual) throw new HttpError(404, ERRORES.notFound);
+        await verificarPuedeAdministrar(req, id);
 
         const cambiaRol = data.rol_id !== undefined && data.rol_id !== actual.rol_id;
         const seDesactiva = data.activo === false && actual.activo;
@@ -161,7 +188,7 @@ export const updateUsuario = async (req: AuthRequest, res: Response): Promise<vo
         if (esUnoMismo && cambiaRol) throw new HttpError(400, "No podés cambiar tu propio rol. Pedile a otro superadmin que lo haga.");
 
         if (data.email) await verificarEmailLibre(data.email, id);
-        if (cambiaRol) await verificarRol(data.rol_id);
+        if (cambiaRol) await verificarRol(req, data.rol_id);
         if (cambiaRol || seDesactiva) await verificarQuedaOtroSuperadmin(id);
 
         const cambioPassword = Boolean(data.password);
@@ -169,11 +196,11 @@ export const updateUsuario = async (req: AuthRequest, res: Response): Promise<vo
             data.password = await bcrypt.hash(data.password, config.bcrypt.saltRounds);
         }
 
-        const actualizado = await prisma.usuario.update({ where: { id }, data, select: { id: true, rol: { select: { nombre: true } } } });
+        const actualizado = await prisma.usuario.update({ where: { id }, data, select: { id: true, rol: { select: { nombre: true, alcance: true } } } });
 
-        // Si quedó con rol profesor y todavía no tenía ficha, se le asocia o se le crea
+        // Si quedó con un rol que ve "solo sus grupos" y todavía no tenía ficha, se le asocia o se le crea
         let perfilProfesor: ResultadoPerfil | undefined;
-        if (actualizado.rol.nombre === ROL_PROFESOR) {
+        if (actualizado.rol.alcance === "asignados") {
             const perfil = await asegurarPerfilDeProfesor(id);
             if (perfil.origen !== "existente") perfilProfesor = perfil;
         }
@@ -204,6 +231,7 @@ export const deleteUsuario = async (req: AuthRequest, res: Response): Promise<vo
         const id = parseId(req.params.id);
 
         if (req.user?.id === id) throw new HttpError(400, "No podés desactivar tu propio usuario.");
+        await verificarPuedeAdministrar(req, id);
         await verificarQuedaOtroSuperadmin(id);
 
         await prisma.usuario.update({ where: { id }, data: { activo: false } });
@@ -218,7 +246,12 @@ export const deleteUsuario = async (req: AuthRequest, res: Response): Promise<vo
 
 export const getRoles = async (_req: AuthRequest, res: Response): Promise<void> => {
     try {
-        const roles = await prisma.rol.findMany({ where: { nombre: { not: "socio" } }, orderBy: { id: "asc" } });
+        // Los roles que se pueden asignar: activos y sin el del portal (ese se da desde "Portal del Socio")
+        const roles = await prisma.rol.findMany({
+            where: { nombre: { not: ROL_SOCIO }, activo: true },
+            orderBy: { id: "asc" },
+            select: { id: true, nombre: true, descripcion: true, alcance: true, tipo: true },
+        });
         res.json({ ok: true, data: roles });
     } catch (err) {
         handleError(res, err, "Error obteniendo roles");

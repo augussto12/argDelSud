@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Navigate } from 'react-router-dom';
-import { useAuthStore, homeDelRol } from '../../shared/hooks/useAuthStore';
+import { useAuthStore } from '../../shared/hooks/useAuthStore';
+import { homeDeUsuario } from '../../shared/navegacion';
 import { Mail, Lock, Eye, EyeOff, ChevronRight } from 'lucide-react';
 import escudo from '../../assets/argdelsur.png';
 
@@ -10,8 +11,8 @@ export default function LoginPage() {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
 
-  // Cada rol entra a su pantalla: admin al Dashboard, profesor a pasar lista
-  if (user) return <Navigate to={homeDelRol(user.rol)} replace />;
+  // Cada uno entra a la primera sección que puede ver: tablero, mis cursos, el portal…
+  if (user) return <Navigate to={homeDeUsuario(user)} replace />;
   // Hay una sesión guardada que todavía se está verificando: la resuelve la ruta protegida
   if (token && estado !== 'lista') return <Navigate to="/" replace />;
 

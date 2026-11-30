@@ -5,26 +5,26 @@ import {
 } from "./talleres.controller";
 import { validate } from "../../shared/middlewares/validate";
 import { createTallerSchema, updateTallerSchema, inscribirAlumnoSchema } from "./talleres.validator";
-import { authenticateToken, authorizeRole, ROLES_STAFF } from "../../shared/middlewares/authMiddleware";
+import { authenticateToken, requierePermiso } from "../../shared/middlewares/authMiddleware";
 
 const router = Router();
 
 router.use(authenticateToken);
-// Solo personal del club: los usuarios del portal (rol socio) no pueden listar talleres
-router.use(authorizeRole(ROLES_STAFF));
+
+// Quien ve solo sus grupos (alcance "asignados") recibe únicamente sus talleres: lo acota el controlador.
 
 // Días (catálogo)
-router.get("/dias", getDias);
+router.get("/dias", requierePermiso("actividades.ver"), getDias);
 
 // Talleres CRUD
-router.get("/", getTalleres);
-router.get("/:id", getTallerById);
-router.post("/", authorizeRole(["superadmin", "admin"]), validate(createTallerSchema), createTaller);
-router.put("/:id", authorizeRole(["superadmin", "admin"]), validate(updateTallerSchema), updateTaller);
-router.delete("/:id", authorizeRole(["superadmin", "admin"]), deleteTaller);
+router.get("/", requierePermiso("actividades.ver"), getTalleres);
+router.get("/:id", requierePermiso("actividades.ver"), getTallerById);
+router.post("/", requierePermiso("actividades.gestionar"), validate(createTallerSchema), createTaller);
+router.put("/:id", requierePermiso("actividades.gestionar"), validate(updateTallerSchema), updateTaller);
+router.delete("/:id", requierePermiso("actividades.gestionar"), deleteTaller);
 
 // Inscripciones
-router.post("/:id/inscribir", authorizeRole(["superadmin", "admin"]), validate(inscribirAlumnoSchema), inscribirAlumno);
-router.delete("/:id/desinscribir/:alumno_id", authorizeRole(["superadmin", "admin"]), desinscribirAlumno);
+router.post("/:id/inscribir", requierePermiso("actividades.inscribir"), validate(inscribirAlumnoSchema), inscribirAlumno);
+router.delete("/:id/desinscribir/:alumno_id", requierePermiso("actividades.inscribir"), desinscribirAlumno);
 
 export default router;
