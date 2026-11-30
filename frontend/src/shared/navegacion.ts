@@ -1,6 +1,6 @@
 import {
   LayoutDashboard, Users, GraduationCap, Building2, ClipboardCheck, DollarSign, Award,
-  Shield, ScrollText, BarChart3, Smartphone, BookOpen, KeyRound,
+  Shield, ScrollText, BarChart3, Smartphone, BookOpen, KeyRound, Wallet,
 } from 'lucide-react';
 import type { User } from './types';
 import type { Alcance, Permiso } from './permisos';
@@ -32,7 +32,9 @@ export const SECCIONES: Seccion[] = [
   { to: '/profesores', label: 'Profesores', icon: GraduationCap, permisos: ['personal.ver'] },
   { to: '/talleres', label: 'Talleres', icon: Building2, permisos: ['actividades.ver'], alcance: 'todo' },
   { to: '/asistencia', label: 'Asistencia', labelAsignado: 'Pasar lista', icon: ClipboardCheck, permisos: ['asistencia.ver'] },
-  { to: '/tesoreria', label: 'Tesorería', icon: DollarSign, permisos: ['cuotas.ver'] },
+  // Cuotas: lo que cada alumno debe y paga. Tesorería: la plata real del club, por cuenta y por caja.
+  { to: '/cuotas', label: 'Cuotas', icon: DollarSign, permisos: ['cuotas.ver'] },
+  { to: '/tesoreria', label: 'Tesorería', icon: Wallet, permisos: ['tesoreria.ver'] },
   { to: '/becas', label: 'Becas', icon: Award, permisos: ['descuentos.ver'] },
   { to: '/metricas', label: 'Métricas', icon: BarChart3, permisos: ['metricas.ver'] },
   { to: '/portal-admin', label: 'Portal del Socio', icon: Smartphone, permisos: ['novedades.publicar', 'portal.accesos'] },
@@ -61,11 +63,11 @@ export function seccionesDe(user: User | null | undefined): Seccion[] {
 export const RUTA_SIN_ACCESO = '/sin-acceso';
 
 /** Secciones de trabajo diario: si el usuario puede entrar a alguna, arranca ahí (en este orden). */
-const INICIO_PREFERIDO = ['/', '/mis-cursos', '/tesoreria', '/asistencia'];
+const INICIO_PREFERIDO = ['/', '/mis-cursos', '/tesoreria', '/cuotas', '/asistencia'];
 
 /**
  * Pantalla inicial: el portal para las familias y, para el resto, su sección de trabajo
- * (tablero, mis cursos, tesorería, asistencia) o, si no tiene ninguna de esas, la primera
+ * (tablero, mis cursos, tesorería, cuotas, asistencia) o, si no tiene ninguna de esas, la primera
  * del menú a la que puede entrar.
  */
 export function homeDeUsuario(user: User | null | undefined): string {

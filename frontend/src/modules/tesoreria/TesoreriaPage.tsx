@@ -57,7 +57,7 @@ export default function TesoreriaPage() {
     <div className="animate-fadeIn">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
         <div>
-          <h1 className="text-2xl font-bold text-heading">Tesorería</h1>
+          <h1 className="text-2xl font-bold text-heading">Cuotas</h1>
           <p className="text-muted text-sm mt-0.5">Gestión de cuotas, pagos y deudas</p>
         </div>
       </div>

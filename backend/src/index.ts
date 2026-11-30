@@ -27,6 +27,7 @@ import portalRoutes from "./modules/portal/portal.routes";
 import portalAdminRoutes from "./modules/portal/portalAdmin.routes";
 import misCursosRoutes from "./modules/misCursos/misCursos.routes";
 import rolRoutes from "./modules/roles/roles.routes";
+import tesoreriaRoutes from "./modules/tesoreria/tesoreria.routes";
 import { completarPerfilesDeProfesores } from "./modules/usuarios/perfilProfesor";
 
 const app = express();
@@ -79,6 +80,7 @@ app.use("/api/portal", portalRoutes);            // lo que ve el socio
 app.use("/api/portal-admin", portalAdminRoutes); // accesos y novedades (administración)
 app.use("/api/mis-cursos", misCursosRoutes);       // lo que ve un profesor
 app.use("/api/roles", rolRoutes);                  // roles y permisos configurables
+app.use("/api/tesoreria", tesoreriaRoutes);        // cuentas, cajas, movimientos y flujo
 
 // 7. Rutas inexistentes y manejo global de errores
 app.use("/api", notFoundHandler);
@@ -102,8 +104,8 @@ process.on("SIGINT", async () => {
 // 9. Servidor listo (previa verificación del esquema)
 /**
  * El backend necesita las columnas de baja lógica (database/06_baja_logica.sql), la
- * ficha de profesor de los usuarios (database/08_profesor_usuario.sql) y los roles con
- * permisos (database/09_roles_permisos.sql).
+ * ficha de profesor de los usuarios (database/08_profesor_usuario.sql), los roles con
+ * permisos (database/09_roles_permisos.sql) y las tablas de tesorería (database/10_tesoreria.sql).
  * Si faltan, es preferible no arrancar y decirlo claro en el log, antes que levantar
  * y que todo falle con un error genérico (sin usuarios.profesor_id no anda ni el login).
  */
@@ -119,7 +121,8 @@ async function verificarEsquema(): Promise<void> {
                 OR (table_name = 'taller_dias' AND column_name = 'activo')
                 OR (table_name = 'usuarios' AND column_name = 'profesor_id')
                 OR (table_name = 'roles' AND column_name = 'alcance')
-                OR (table_name = 'rol_permisos' AND column_name = 'permiso'))`;
+                OR (table_name = 'rol_permisos' AND column_name = 'permiso')
+                OR (table_name = 'movimientos' AND column_name = 'revierte_id'))`;
     } catch (err) {
         // Base caída o sin permisos de lectura del catálogo: no se bloquea el arranque por esto
         logger.warn({ err }, "No se pudo verificar el esquema de la base");
@@ -131,6 +134,7 @@ async function verificarEsquema(): Promise<void> {
         ...(hay("pagos") && hay("taller_dias") ? [] : ["database/06_baja_logica.sql"]),
         ...(hay("usuarios") ? [] : ["database/08_profesor_usuario.sql"]),
         ...(hay("roles") && hay("rol_permisos") ? [] : ["database/09_roles_permisos.sql"]),
+        ...(hay("movimientos") ? [] : ["database/10_tesoreria.sql"]),
     ];
 
     if (faltan.length > 0) {

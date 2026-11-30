@@ -1,6 +1,6 @@
-// Chequeo de regresión de la API: ~160 pruebas sobre auth, permisos, alumnos, talleres,
-// cuotas, pagos, becas, asistencia, usuarios, métricas, vista del profesor, portal del socio
-// y roles configurables.
+// Chequeo de regresión de la API: ~195 pruebas sobre auth, permisos, alumnos, talleres,
+// cuotas, pagos, becas, asistencia, usuarios, métricas, vista del profesor, portal del socio,
+// tesorería y roles configurables.
 //
 // ⚠️  CREA Y DESACTIVA DATOS DE PRUEBA (alumnos "Prueba", un taller "Taller Probe", un usuario
 //     probe…@test.com) y genera las cuotas del mes en curso. Correrlo SOLO contra una base de
@@ -396,6 +396,130 @@ check('métricas con meses absurdo no cuelga ni rompe', r.status === 200 && r.js
 r = await call('GET', '/dashboard/recaudacion?meses=abc');
 check('recaudación con meses inválido no rompe', r.status === 200, `status ${r.status}`);
 
+// ─── Tesorería ───
+r = await call('GET', '/tesoreria/config');
+const tesCfg = r.json.data;
+const cajaEf = tesCfg?.cajas.find(c => c.nombre === 'Efectivo');
+const cajaBa = tesCfg?.cajas.find(c => c.nombre === 'Banco');
+const ctaCuotas = tesCfg?.cuentas.find(c => c.clave === 'cuotas');
+const ctaEgreso = tesCfg?.cuentas.find(c => c.tipo === 'egreso' && c.activo);
+const ctaIngreso = tesCfg?.cuentas.find(c => c.tipo === 'ingreso' && !c.clave && c.activo);
+check('tesorería: cajas, cuentas y medios de cobro iniciales', r.status === 200 && !!cajaEf && !!cajaBa && !!ctaCuotas && !!ctaEgreso && !!ctaIngreso && tesCfg.medios.length === 3, `status ${r.status}`);
+
+const hoyStr = `${anio}-${String(mes).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+const mesStr = `${anio}-${String(mes).padStart(2, '0')}`;
+const cerca = (a, b) => Math.abs(a - b) < 0.005;
+
+// Los cobros de la sección Cuotas: $1.000 en efectivo (después anulado) y $5.000 por transferencia
+r = await call('GET', `/tesoreria/movimientos?incluir_anulaciones=true&desde=${hoyStr}&hasta=${hoyStr}`);
+const delTaller = (r.json.data || []).filter(m => (m.descripcion || '').includes('Taller Probe ' + uniq));
+const ingParcial = delTaller.find(m => m.origen === 'cuota' && Number(m.monto) === 1000);
+const contraParcial = delTaller.find(m => m.origen === 'contramovimiento' && Number(m.monto) === -1000);
+const ingTotal = delTaller.find(m => m.origen === 'cuota' && Number(m.monto) === 5000);
+check('el cobro de una cuota entra solo a tesorería, en la caja de su medio de pago',
+  !!ingParcial && ingParcial.caja.id === cajaEf.id && ingParcial.cuenta.id === ctaCuotas.id && !!ingTotal && ingTotal.caja.id === cajaBa.id,
+  `parcial=${!!ingParcial} total=${!!ingTotal} cajaTotal=${ingTotal?.caja?.nombre}`);
+check('anular el pago genera un contramovimiento y el ingreso original queda marcado',
+  !!contraParcial && contraParcial.revierte_id === ingParcial?.id && ingParcial?.anulado === true && ingTotal?.anulado === false,
+  `contra=${!!contraParcial} anulado=${ingParcial?.anulado}`);
+
+r = await call('POST', `/tesoreria/movimientos/${ingTotal?.id}/anular`, { motivo: 'prueba' });
+check('un ingreso que viene de una cuota no se anula desde tesorería (400)', r.status === 400, `status ${r.status}`);
+
+const saldosTes = async () => {
+  const c = (await call('GET', '/tesoreria/config')).json.data.cajas;
+  return { ef: Number(c.find(x => x.id === cajaEf.id).saldo), ba: Number(c.find(x => x.id === cajaBa.id).saldo) };
+};
+const s0 = await saldosTes();
+
+r = await call('POST', '/tesoreria/movimientos', { tipo: 'egreso', monto: 2500.5, cuenta_id: ctaEgreso.id, caja_id: cajaEf.id, descripcion: 'Egreso probe ' + uniq, comprobante_tipo: 'sin_comprobante' });
+const egresoTes = r.json.data;
+check('cargar un egreso', r.status === 201 && egresoTes?.tipo === 'egreso' && egresoTes.anulado === false, `status ${r.status} ${r.json.message || ''}`);
+
+r = await call('POST', '/tesoreria/movimientos', { tipo: 'ingreso', monto: 10000, cuenta_id: ctaIngreso.id, caja_id: cajaBa.id, descripcion: 'Ingreso probe ' + uniq, comprobante_tipo: 'factura', comprobante_numero: 'B-0001-00000001' });
+check('cargar un ingreso con su comprobante', r.status === 201 && r.json.data?.comprobante_tipo === 'factura', `status ${r.status} ${r.json.message || ''}`);
+
+r = await call('POST', '/tesoreria/movimientos', { tipo: 'transferencia', monto: 3000, caja_id: cajaEf.id, caja_destino_id: cajaBa.id, descripcion: 'Depósito probe ' + uniq });
+check('transferencia entre cajas', r.status === 201 && r.json.data?.cajaDestino?.id === cajaBa.id && r.json.data.cuenta === null, `status ${r.status} ${r.json.message || ''}`);
+
+const s1 = await saldosTes();
+check('los saldos de caja reflejan el ingreso, el egreso y la transferencia', cerca(s1.ef, s0.ef - 2500.5 - 3000) && cerca(s1.ba, s0.ba + 10000 + 3000), `efectivo ${s0.ef}→${s1.ef} · banco ${s0.ba}→${s1.ba}`);
+
+r = await call('POST', '/tesoreria/movimientos', { tipo: 'egreso', monto: 100, cuenta_id: ctaIngreso.id, caja_id: cajaEf.id });
+check('una cuenta de ingreso no sirve para un egreso (400)', r.status === 400, `status ${r.status}`);
+r = await call('POST', '/tesoreria/movimientos', { tipo: 'transferencia', monto: 100, caja_id: cajaEf.id, caja_destino_id: cajaEf.id });
+check('transferencia a la misma caja se rechaza (400)', r.status === 400, `status ${r.status}`);
+r = await call('POST', '/tesoreria/movimientos', { tipo: 'egreso', monto: -5, cuenta_id: ctaEgreso.id, caja_id: cajaEf.id });
+check('monto negativo se rechaza (400)', r.status === 400, `status ${r.status}`);
+r = await call('POST', '/tesoreria/movimientos', { tipo: 'egreso', monto: 100, caja_id: cajaEf.id });
+check('egreso sin cuenta se rechaza (400)', r.status === 400, `status ${r.status}`);
+r = await call('POST', '/tesoreria/movimientos', { tipo: 'egreso', monto: 100, cuenta_id: ctaEgreso.id, caja_id: cajaEf.id, fecha: `${anio + 1}-01-01` });
+check('fecha futura se rechaza (400)', r.status === 400, `status ${r.status}`);
+r = await call('PUT', `/tesoreria/movimientos/${egresoTes?.id}`, { monto: 1 });
+check('un movimiento no se puede editar: la ruta no existe (404)', r.status === 404, `status ${r.status}`);
+
+const t0 = (await call('GET', `/tesoreria/movimientos?desde=${hoyStr}&hasta=${hoyStr}`)).json.totales;
+await call('POST', '/tesoreria/movimientos', { tipo: 'transferencia', monto: 1, caja_id: cajaBa.id, caja_destino_id: cajaEf.id });
+const t1 = (await call('GET', `/tesoreria/movimientos?desde=${hoyStr}&hasta=${hoyStr}`)).json.totales;
+check('una transferencia no cuenta como ingreso ni como egreso', Number(t0.ingresos) === Number(t1.ingresos) && Number(t0.egresos) === Number(t1.egresos), `ingresos ${t0.ingresos}→${t1.ingresos}`);
+
+r = await call('POST', `/tesoreria/movimientos/${egresoTes?.id}/anular`, {});
+check('anular sin decir el motivo se rechaza (400)', r.status === 400, `status ${r.status}`);
+r = await call('POST', `/tesoreria/movimientos/${egresoTes?.id}/anular`, { motivo: 'Cargado por error (probe)' });
+check('anular un egreso', r.status === 200 && r.json.data.anulado === true, `status ${r.status} ${r.json.message || ''}`);
+r = await call('POST', `/tesoreria/movimientos/${egresoTes?.id}/anular`, { motivo: 'otra vez' });
+check('anular dos veces el mismo movimiento se rechaza (400)', r.status === 400, `status ${r.status}`);
+const s2 = await saldosTes();
+check('al anular el egreso, el saldo de la caja se recupera', cerca(s2.ef, s1.ef + 2500.5 + 1), `efectivo ${s1.ef}→${s2.ef}`);
+
+r = await call('GET', `/tesoreria/movimientos?desde=${hoyStr}&hasta=${hoyStr}`);
+const egresoListado = (r.json.data || []).find(m => m.id === egresoTes?.id);
+check('el movimiento anulado sigue en el listado, marcado (baja lógica)', egresoListado?.anulado === true && !r.json.data.some(m => m.origen === 'contramovimiento'), `anulado=${egresoListado?.anulado}`);
+check('los totales del día descuentan lo anulado', cerca(Number(r.json.totales.egresos), Number(t1.egresos) - 2500.5), `egresos ${t1.egresos}→${r.json.totales.egresos}`);
+
+r = await call('GET', `/tesoreria/flujo?anio=${anio}&mes=${mes}`);
+const diaHoy = (r.json.data?.detalle || []).find(d => d.periodo === hoyStr);
+check('flujo del mes, día por día', r.status === 200 && !!diaHoy && Number(diaHoy.ingresos) >= 10000 && cerca(Number(diaHoy.neto), Number(diaHoy.ingresos) - Number(diaHoy.egresos)), `status ${r.status} hoy=${JSON.stringify(diaHoy)}`);
+r = await call('GET', `/tesoreria/flujo?anio=${anio}`);
+check('flujo del año, mes por mes', r.status === 200 && r.json.data.detalle.some(d => d.periodo === mesStr), `status ${r.status}`);
+
+r = await call('GET', `/tesoreria/reporte?anio=${anio}&mes=${mes}`);
+const filaIng = (r.json.data?.cuentas || []).find(c => c.id === ctaIngreso.id);
+check('reporte mensual por cuenta', r.status === 200 && Number(filaIng?.total) >= 10000 && cerca(Number(r.json.data.totales.resultado), Number(r.json.data.totales.ingresos) - Number(r.json.data.totales.egresos)), `status ${r.status} total=${filaIng?.total}`);
+
+r = await call('GET', '/tesoreria/resumen');
+const sumaCajas = (r.json.data?.cajas || []).reduce((a, c) => a + Number(c.saldo), 0);
+check('resumen: saldo por caja, total, hoy, mes y por cobrar', r.status === 200 && r.json.data.cajas.length >= 2 && cerca(Number(r.json.data.total), sumaCajas) && r.json.data.ultimos.length > 0 && r.json.data.porCobrarMes !== undefined, `status ${r.status}`);
+
+r = await call('GET', `/tesoreria/exportar?desde=${hoyStr}&hasta=${hoyStr}`);
+check('descarga de movimientos para Excel', r.status === 200 && (r.json.raw || '').includes('Fecha;Tipo;Cuenta'), `status ${r.status}`);
+
+r = await call('POST', '/tesoreria/cuentas', { nombre: 'Cuenta probe ' + uniq, tipo: 'egreso' });
+const ctaNueva = r.json.data;
+check('crear una cuenta', r.status === 201, `status ${r.status}`);
+r = await call('POST', '/tesoreria/cuentas', { nombre: 'Cuenta probe ' + uniq, tipo: 'egreso' });
+check('cuenta repetida → 409', r.status === 409, `status ${r.status}`);
+r = await call('POST', '/tesoreria/cuentas', { nombre: 'Subcuenta probe ' + uniq, tipo: 'egreso', padre_id: ctaNueva?.id });
+const subcta = r.json.data;
+check('crear una subcuenta', r.status === 201 && subcta?.padre_id === ctaNueva?.id, `status ${r.status}`);
+r = await call('POST', '/tesoreria/cuentas', { nombre: 'Tercer nivel probe ' + uniq, tipo: 'egreso', padre_id: subcta?.id });
+check('el plan de cuentas tiene dos niveles (400)', r.status === 400, `status ${r.status}`);
+r = await call('PUT', `/tesoreria/cuentas/${ctaCuotas.id}`, { activo: false });
+check('la cuenta de cuotas no se da de baja (400)', r.status === 400, `status ${r.status}`);
+r = await call('PUT', `/tesoreria/cajas/${cajaEf.id}`, { activo: false });
+check('no se da de baja una caja que recibe cobros de cuotas (400)', r.status === 400, `status ${r.status}`);
+
+r = await call('POST', '/tesoreria/cajas', { nombre: 'Caja probe ' + uniq, tipo: 'efectivo', saldo_inicial: 1500 });
+const cajaNueva = r.json.data;
+const cajaNuevaLeida = (await call('GET', '/tesoreria/config')).json.data.cajas.find(c => c.id === cajaNueva?.id);
+check('una caja nueva arranca con su saldo inicial', r.status === 201 && Number(cajaNuevaLeida?.saldo) === 1500, `status ${r.status} saldo=${cajaNuevaLeida?.saldo}`);
+
+if (subcta?.id) await call('PUT', `/tesoreria/cuentas/${subcta.id}`, { activo: false });
+if (ctaNueva?.id) await call('PUT', `/tesoreria/cuentas/${ctaNueva.id}`, { activo: false });
+if (cajaNueva?.id) await call('PUT', `/tesoreria/cajas/${cajaNueva.id}`, { activo: false });
+r = await call('POST', '/tesoreria/movimientos', { tipo: 'egreso', monto: 100, cuenta_id: ctaNueva?.id, caja_id: cajaEf.id });
+check('no se carga un movimiento en una cuenta dada de baja (400)', r.status === 400, `status ${r.status}`);
+
 // ─── Roles y permisos ───
 r = await call('GET', '/auth/me');
 check('la sesión informa permisos y alcance', Array.isArray(r.json.user?.permisos) && r.json.user.permisos.includes('roles.gestionar') && r.json.user.alcance === 'todo', `status ${r.status}`);
@@ -450,6 +574,10 @@ r = await call('PATCH', '/cuotas/pagos/999999/anular', undefined, tkTeso);
 check('rol propio: poder cobrar no alcanza para anular un cobro (403)', r.status === 403, `status ${r.status}`);
 r = await call('GET', '/roles', undefined, tkTeso);
 check('rol propio: no entra a roles y permisos (403)', r.status === 403, `status ${r.status}`);
+r = await call('GET', '/tesoreria/resumen', undefined, tkTeso);
+check('quien no tiene el permiso no ve tesorería (403)', r.status === 403, `status ${r.status}`);
+r = await call('POST', '/tesoreria/movimientos', { tipo: 'egreso', monto: 100, cuenta_id: ctaEgreso.id, caja_id: cajaEf.id }, tkTeso);
+check('ni carga movimientos (403)', r.status === 403, `status ${r.status}`);
 r = await call('GET', '/mis-cursos', undefined, tkTeso);
 check('un rol que ve todo el club no usa la vista "mis cursos" (403)', r.status === 403, `status ${r.status}`);
 

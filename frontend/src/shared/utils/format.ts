@@ -65,10 +65,12 @@ export function fmtMoney(valor: string | number | null | undefined): string {
   const n = typeof valor === 'number' ? valor : parseFloat(String(valor ?? 0));
   if (isNaN(n)) return '$0';
   const tieneCentavos = Math.abs(n - Math.round(n)) > 0.004;
-  return `$${n.toLocaleString('es-AR', {
+  // El signo va antes del símbolo: −$5.000, no $-5.000
+  const numero = Math.abs(n).toLocaleString('es-AR', {
     minimumFractionDigits: tieneCentavos ? 2 : 0,
     maximumFractionDigits: tieneCentavos ? 2 : 0,
-  })}`;
+  });
+  return (n < 0 ? '−$' : '$') + numero;
 }
 
 /** Redondea a 2 decimales (evita 0.1 + 0.2 = 0.30000000000000004 al sumar pagos). */

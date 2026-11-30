@@ -170,7 +170,7 @@ export default function DashboardPage() {
           ) : (
             <div className="py-8 text-center">
               <p className="text-sm text-muted">Todavía no hay cobros registrados en los últimos meses.</p>
-              <Link to="/tesoreria" className="inline-block mt-2 text-sm font-semibold text-accent-600 dark:text-accent-300 hover:text-accent-700">Ir a Tesorería →</Link>
+              <Link to="/cuotas" className="inline-block mt-2 text-sm font-semibold text-accent-600 dark:text-accent-300 hover:text-accent-700">Ir a Cuotas →</Link>
             </div>
           )}
         </div>

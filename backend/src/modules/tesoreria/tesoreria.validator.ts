@@ -1,0 +1,72 @@
+import { z } from "zod";
+import { fechaISO, textoOpcional, textoRequerido } from "../../shared/utils/zodHelpers";
+
+const id = z.number().int().positive();
+const monto = z.number({ message: "El monto es requerido" }).positive("El monto tiene que ser mayor a cero").max(999_999_999, "Monto demasiado grande");
+
+export const COMPROBANTES = ["factura", "ticket", "recibo", "sin_comprobante"] as const;
+
+export const crearMovimientoSchema = z
+    .object({
+        tipo: z.enum(["ingreso", "egreso", "transferencia"], { message: "Tipo de movimiento inválido" }),
+        fecha: fechaISO().optional(),
+        monto,
+        cuenta_id: id.nullable().optional(),
+        caja_id: id,
+        caja_destino_id: id.nullable().optional(),
+        centro_id: id.nullable().optional(),
+        descripcion: textoOpcional(300),
+        comprobante_tipo: z.enum(COMPROBANTES, { message: "Comprobante inválido" }).nullable().optional(),
+        comprobante_numero: textoOpcional(40),
+    })
+    .superRefine((m, ctx) => {
+        if (m.tipo === "transferencia") {
+            if (!m.caja_destino_id) ctx.addIssue({ code: "custom", path: ["caja_destino_id"], message: "Elegí a qué caja va la plata" });
+            else if (m.caja_destino_id === m.caja_id) ctx.addIssue({ code: "custom", path: ["caja_destino_id"], message: "La caja de destino tiene que ser otra" });
+        } else if (!m.cuenta_id) {
+            ctx.addIssue({ code: "custom", path: ["cuenta_id"], message: "Elegí la cuenta" });
+        }
+    });
+
+export const anularMovimientoSchema = z.object({
+    motivo: textoRequerido(3, 300, "Contá por qué se anula"),
+});
+
+export const crearCuentaSchema = z.object({
+    nombre: textoRequerido(2, 80, "El nombre es requerido"),
+    tipo: z.enum(["ingreso", "egreso"], { message: "Tipo de cuenta inválido" }),
+    padre_id: id.nullable().optional(),
+});
+
+export const editarCuentaSchema = z.object({
+    nombre: textoRequerido(2, 80, "El nombre es requerido").optional(),
+    padre_id: id.nullable().optional(),
+    activo: z.boolean().optional(),
+});
+
+const tipoCaja = z.enum(["efectivo", "banco", "billetera"], { message: "Tipo de caja inválido" });
+const saldoInicial = z.number().min(-999_999_999).max(999_999_999);
+
+export const crearCajaSchema = z.object({
+    nombre: textoRequerido(2, 60, "El nombre es requerido"),
+    tipo: tipoCaja,
+    saldo_inicial: saldoInicial.optional(),
+    fecha_saldo_inicial: fechaISO().optional(),
+});
+
+export const editarCajaSchema = z.object({
+    nombre: textoRequerido(2, 60, "El nombre es requerido").optional(),
+    tipo: tipoCaja.optional(),
+    saldo_inicial: saldoInicial.optional(),
+    fecha_saldo_inicial: fechaISO().optional(),
+    activo: z.boolean().optional(),
+});
+
+export const crearCentroSchema = z.object({ nombre: textoRequerido(2, 80, "El nombre es requerido") });
+
+export const editarCentroSchema = z.object({
+    nombre: textoRequerido(2, 80, "El nombre es requerido").optional(),
+    activo: z.boolean().optional(),
+});
+
+export const editarMedioSchema = z.object({ caja_id: id });

@@ -9,6 +9,7 @@ import { handleError, HttpError } from "../../shared/utils/httpError";
 import { finDeMes, inicioDeMes, periodoActual } from "../../shared/utils/fechas";
 import { queryInt, queryString } from "../../shared/utils/parseQuery";
 import { INSCRIPCION_VIGENTE } from "../talleres/talleres.controller";
+import { registrarIngresoDeCuota, revertirIngresoDeCuota } from "../tesoreria/tesoreria.service";
 
 const Decimal = Prisma.Decimal;
 type Decimal = Prisma.Decimal;
@@ -345,6 +346,9 @@ export const registrarPago = async (req: AuthRequest, res: Response): Promise<vo
                 },
             });
 
+            // El cobro entra a tesorería en el mismo momento (misma transacción): no se carga dos veces
+            await registrarIngresoDeCuota(tx, pago, req.user!.id);
+
             const cancelada = monto.equals(saldo);
             if (cancelada) {
                 await tx.cuota.update({ where: { id: cuota_id }, data: { estado: "pagada" } });
@@ -421,6 +425,9 @@ export const anularPago = async (req: AuthRequest, res: Response): Promise<void>
                 where: { id },
                 data: { anulado: true, anulado_at: new Date(), anulado_por_id: req.user!.id },
             });
+
+            // Se revierte el ingreso que el pago había generado en tesorería
+            await revertirIngresoDeCuota(tx, id, req.user!.id);
 
             const cuota = await tx.cuota.findUnique({ where: { id: pago.cuota_id }, include: { pagos: { where: PAGO_VIGENTE } } });
             if (cuota && cuota.estado !== "anulada") {

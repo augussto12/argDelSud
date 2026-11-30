@@ -90,6 +90,17 @@ export const MODULOS = [
         ],
     },
     {
+        clave: "tesoreria",
+        nombre: "Tesorería",
+        permisos: [
+            { clave: "tesoreria.ver", nivel: "ver", nombre: "Ver", descripcion: "Ver saldos, movimientos, flujo de fondos y reportes.", sensible: true },
+            { clave: "tesoreria.cargar", nivel: "gestionar", nombre: "Cargar movimientos", descripcion: "Registrar ingresos, egresos y transferencias entre cajas.", sensible: true },
+            { clave: "tesoreria.anular", nivel: "especial", nombre: "Anular un movimiento", descripcion: "Anular un ingreso o un egreso ya registrado.", sensible: true },
+            { clave: "tesoreria.cuentas", nivel: "especial", nombre: "Cuentas y cajas", descripcion: "Definir el plan de cuentas, las cajas y los centros.", sensible: true },
+            { clave: "tesoreria.exportar", nivel: "especial", nombre: "Descargar", descripcion: "Descargar los movimientos para Excel.", sensible: true },
+        ],
+    },
+    {
         clave: "portal",
         nombre: "Portal del socio",
         permisos: [
