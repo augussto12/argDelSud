@@ -21,6 +21,8 @@ import cuotaRoutes from "./modules/cuotas/cuotas.routes";
 import descuentoRoutes from "./modules/descuentos/descuentos.routes";
 import precioRoutes from "./modules/precios/precios.routes";
 import actividadRoutes from "./modules/actividades/actividades.routes";
+import cobroRoutes from "./modules/cobros/cobros.routes";
+import { completarRecibos } from "./modules/cobros/cobros.service";
 import dashboardRoutes from "./modules/dashboard/dashboard.routes";
 import usuarioRoutes from "./modules/usuarios/usuarios.routes";
 import auditoriaRoutes from "./modules/auditoria/auditoria.routes";
@@ -79,6 +81,7 @@ app.use("/api/cuotas", cuotaRoutes);
 app.use("/api/descuentos", descuentoRoutes);       // tipos, reglas y descuentos asignados (antes "becas")
 app.use("/api/precios", precioRoutes);             // precios con vigencia
 app.use("/api/actividades", actividadRoutes);      // disciplinas, niveles y sedes
+app.use("/api/cobros", cobroRoutes);               // cobrar a una familia, recibos y deudores
 app.use("/api/dashboard", dashboardRoutes);
 app.use("/api/usuarios", usuarioRoutes);
 app.use("/api/auditoria", auditoriaRoutes);
@@ -115,8 +118,8 @@ process.on("SIGINT", async () => {
  * ficha de profesor de los usuarios (database/08_profesor_usuario.sql), los roles con
  * permisos (database/09_roles_permisos.sql), las tablas de tesorería (database/10_tesoreria.sql),
  * las familias (database/11_familias.sql), las disciplinas (database/12_actividades.sql), las
- * cuotas con concepto y los precios (database/13_cuotas_conceptos.sql) y los descuentos
- * (database/14_descuentos.sql).
+ * cuotas con concepto y los precios (database/13_cuotas_conceptos.sql), los descuentos
+ * (database/14_descuentos.sql) y los recibos (database/15_recibos.sql).
  * Si faltan, es preferible no arrancar y decirlo claro en el log, antes que levantar
  * y que todo falle con un error genérico (sin usuarios.profesor_id no anda ni el login).
  */
@@ -140,7 +143,8 @@ async function verificarEsquema(): Promise<void> {
                 OR (table_name = 'cuotas' AND column_name = 'alumno_id')
                 OR (table_name = 'precios' AND column_name = 'vigente_desde')
                 OR (table_name = 'configuracion' AND column_name = 'dia_vencimiento')
-                OR (table_name = 'descuentos_asignados' AND column_name = 'tipo_descuento_id'))`;
+                OR (table_name = 'descuentos_asignados' AND column_name = 'tipo_descuento_id')
+                OR (table_name = 'recibos' AND column_name = 'codigo'))`;
     } catch (err) {
         // Base caída o sin permisos de lectura del catálogo: no se bloquea el arranque por esto
         logger.warn({ err }, "No se pudo verificar el esquema de la base");
@@ -157,6 +161,7 @@ async function verificarEsquema(): Promise<void> {
         ...(hay("talleres") ? [] : ["database/12_actividades.sql"]),
         ...(hay("cuotas") && hay("precios") && hay("configuracion") ? [] : ["database/13_cuotas_conceptos.sql"]),
         ...(hay("descuentos_asignados") ? [] : ["database/14_descuentos.sql"]),
+        ...(hay("recibos") ? [] : ["database/15_recibos.sql"]),
     ];
 
     if (faltan.length > 0) {
@@ -170,7 +175,8 @@ async function verificarEsquema(): Promise<void> {
 /**
  * Datos que se completan solos al arrancar:
  *  · usuarios con rol profesor creados antes de que tuvieran ficha propia;
- *  · socios sin familia y accesos del portal que todavía apuntan a alumnos sueltos.
+ *  · socios sin familia y accesos del portal que todavía apuntan a alumnos sueltos;
+ *  · pagos anteriores a los recibos, que reciben el suyo (después de las familias: un recibo es de una familia).
  */
 async function completarDatos(): Promise<void> {
     try {
@@ -182,6 +188,11 @@ async function completarDatos(): Promise<void> {
         await completarFamilias();
     } catch (err) {
         logger.warn({ err }, "No se pudieron completar las familias de los socios");
+    }
+    try {
+        await completarRecibos();
+    } catch (err) {
+        logger.warn({ err }, "No se pudieron completar los recibos de los pagos anteriores");
     }
 }
 

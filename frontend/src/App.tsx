@@ -20,6 +20,8 @@ const CuotasPage = lazy(() => import('./modules/tesoreria/TesoreriaPage'));
 const CajaPage = lazy(() => import('./modules/caja/CajaPage'));
 const DescuentosPage = lazy(() => import('./modules/descuentos/DescuentosPage'));
 const PreciosPage = lazy(() => import('./modules/precios/PreciosPage'));
+const CobrarPage = lazy(() => import('./modules/cobros/CobrarPage'));
+const ReciboPublicoPage = lazy(() => import('./modules/cobros/ReciboPublicoPage'));
 const UsuariosPage = lazy(() => import('./modules/usuarios/UsuariosPage'));
 const RolesPage = lazy(() => import('./modules/roles/RolesPage'));
 const AuditoriaPage = lazy(() => import('./modules/auditoria/AuditoriaPage'));
@@ -122,6 +124,8 @@ export default function App() {
 
           {/* Pública: la abre quien escanea el QR de un carnet */}
           <Route path="/verificar/:token" element={<VerificarCarnetPage />} />
+          {/* Pública: el recibo, tal como lo abre el QR o el enlace que se manda por WhatsApp */}
+          <Route path="/recibo/:codigo" element={<ReciboPublicoPage />} />
 
           {/* Portal del socio: pantalla propia, sin el menú de administración */}
           <Route path="/portal" element={
@@ -151,6 +155,7 @@ export default function App() {
             <Route path="/profesores" element={<Seccion to="/profesores"><ProfesoresPage /></Seccion>} />
             <Route path="/talleres" element={<Seccion to="/talleres"><TalleresPage /></Seccion>} />
             <Route path="/asistencia" element={<Seccion to="/asistencia"><AsistenciaPage /></Seccion>} />
+            <Route path="/cobrar" element={<Seccion to="/cobrar"><CobrarPage /></Seccion>} />
             <Route path="/cuotas" element={<Seccion to="/cuotas"><CuotasPage /></Seccion>} />
             <Route path="/tesoreria" element={<Seccion to="/tesoreria"><CajaPage /></Seccion>} />
             <Route path="/precios" element={<Seccion to="/precios"><PreciosPage /></Seccion>} />

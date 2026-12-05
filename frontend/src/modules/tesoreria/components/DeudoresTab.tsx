@@ -1,126 +1,151 @@
-import { ChevronDown, PartyPopper, AlertTriangle, ChevronRight } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { PartyPopper, AlertTriangle, HandCoins, MessageCircle, Phone } from 'lucide-react';
 import TableLoader from '../../../shared/components/TableLoader';
 import TablePagination from '../../../shared/components/TablePagination';
-import { fmtFechaDeTimestamp, redondear } from '../../../shared/utils/format';
-import type { Deudor, TallerOption } from '../types';
+import { usePuede } from '../../../shared/hooks/useAuthStore';
+import { fmtFecha, fmtFechaDeTimestamp, redondear } from '../../../shared/utils/format';
+import { fmtTelefono, linkWhatsApp } from '../../familias/tipos';
+import { listaDeNombres, mensajeDeDeuda, type DeudorFamilia } from '../../cobros/tipos';
 import { fmtMoney } from '../types';
 
 interface Props {
-  deudores: Deudor[];
-  paginatedDeudores: Deudor[];
-  talleres: TallerOption[];
-  filtroTallerDeudores: string;
-  setFiltroTallerDeudores: (v: string) => void;
+  deudores: DeudorFamilia[];
+  paginatedDeudores: DeudorFamilia[];
+  /** El texto del aviso por WhatsApp (se edita en Configuración) */
+  mensaje: string;
   loadingDeudores: boolean;
   errorDeudores: string;
   page: number;
   setPage: (v: number) => void;
   pageSize: number;
   setPageSize: (v: number) => void;
-  onViewCuenta: (alumnoId: number) => void;
 }
 
-/** 0 = solo debe el mes en curso (todavía no es mora). */
-function atrasoBadge(meses: number) {
-  const estilo = meses >= 3 ? 'bg-danger-100 text-danger-700'
-    : meses >= 1 ? 'bg-warning-100 text-warning-700'
-    : 'bg-secondary-100 text-secondary-600';
-  const texto = meses === 0 ? 'Mes en curso' : meses === 1 ? '1 mes' : `${meses} meses`;
-  return <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-bold whitespace-nowrap ${estilo}`}>{texto}</span>;
+const TH = 'px-4 py-3 font-semibold text-muted uppercase tracking-wider text-xs';
+
+/** Cuánto hace que debe: lo que todavía no venció no es atraso. */
+function atrasoBadge(d: DeudorFamilia) {
+  if (d.cuotasVencidas === 0) return <span className="inline-flex px-2.5 py-1 rounded-full text-xs font-bold whitespace-nowrap bg-secondary-100 text-secondary-600">Todavía no venció</span>;
+  const estilo = d.mesesAtraso >= 2 ? 'bg-danger-100 text-danger-700' : 'bg-warning-100 text-warning-700';
+  const texto = d.mesesAtraso === 0 ? 'Venció este mes' : d.mesesAtraso === 1 ? 'Hace 1 mes' : `Hace ${d.mesesAtraso} meses`;
+  return <span className={`inline-flex px-2.5 py-1 rounded-full text-xs font-bold whitespace-nowrap ${estilo}`}>{texto}</span>;
 }
 
+/** Las familias que deben, de la más atrasada a la menos, con a quién llamar y dos botones: cobrar y avisar. */
 export default function DeudoresTab({
-  deudores, paginatedDeudores, talleres,
-  filtroTallerDeudores, setFiltroTallerDeudores,
+  deudores, paginatedDeudores, mensaje,
   loadingDeudores, errorDeudores,
   page, setPage, pageSize, setPageSize,
-  onViewCuenta,
 }: Props) {
-  const deudaTotal = redondear(deudores.reduce((s, d) => s + parseFloat(d.deudaTotal), 0));
-  const enMora = deudores.filter(d => d.mesesAtraso >= 1).length;
+  const puedeCobrar = usePuede('cuotas.cobrar');
+  const deudaTotal = redondear(deudores.reduce((s, d) => s + d.deuda, 0));
+  const atrasadas = deudores.filter((d) => d.cuotasVencidas > 0).length;
 
   return (
     <>
-      <div className="bg-card border border-card rounded-xl p-4 mb-4 flex flex-col sm:flex-row gap-4 sm:items-end">
-        <div className="flex-1 sm:max-w-xs">
-          <label htmlFor="deudores-taller" className="block text-xs font-bold text-muted uppercase tracking-wider mb-1.5">Filtrar por Taller</label>
-          <div className="relative">
-            <select id="deudores-taller" value={filtroTallerDeudores} onChange={e => { setFiltroTallerDeudores(e.target.value); setPage(1); }}
-              className="w-full py-2.5 pl-3 pr-8 rounded-lg border border-input bg-input text-body text-sm font-medium appearance-none cursor-pointer">
-              <option value="">Todos</option>
-              {talleres.map(t => <option key={t.id} value={t.id}>{t.nombre}</option>)}
-            </select>
-            <ChevronDown className="absolute right-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted pointer-events-none" />
+      {deudores.length > 0 && !loadingDeudores && (
+        <div className="grid grid-cols-3 gap-3 mb-4">
+          <div className="bg-card border border-card rounded-xl px-4 py-3">
+            <p className="text-[11px] text-muted font-semibold uppercase tracking-wider">Deuda total</p>
+            <p className="text-lg font-bold text-danger-600">{fmtMoney(deudaTotal)}</p>
+          </div>
+          <div className="bg-card border border-card rounded-xl px-4 py-3">
+            <p className="text-[11px] text-muted font-semibold uppercase tracking-wider">Familias que deben</p>
+            <p className="text-lg font-bold text-heading">{deudores.length}</p>
+          </div>
+          <div className="bg-card border border-card rounded-xl px-4 py-3">
+            <p className="text-[11px] text-muted font-semibold uppercase tracking-wider">Con cuotas vencidas</p>
+            <p className={`text-lg font-bold ${atrasadas > 0 ? 'text-warning-600' : 'text-heading'}`}>{atrasadas}</p>
           </div>
         </div>
-        {deudores.length > 0 && !loadingDeudores && (
-          <div className="flex gap-6 sm:ml-auto text-sm">
-            <div>
-              <p className="text-[11px] text-muted font-semibold uppercase tracking-wider">Deuda total</p>
-              <p className="text-lg font-bold text-danger-600">{fmtMoney(deudaTotal)}</p>
-            </div>
-            <div>
-              <p className="text-[11px] text-muted font-semibold uppercase tracking-wider">Con atraso</p>
-              <p className="text-lg font-bold text-heading">{enMora} <span className="text-sm font-medium text-muted">de {deudores.length}</span></p>
-            </div>
-          </div>
-        )}
-      </div>
+      )}
 
       <div className="bg-card border border-card rounded-xl overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-card bg-surface-alt">
-                <th className="text-left px-4 py-3 font-semibold text-muted uppercase tracking-wider text-xs">Alumno</th>
-                <th className="text-left px-4 py-3 font-semibold text-muted uppercase tracking-wider text-xs">Talleres</th>
-                <th className="text-center px-4 py-3 font-semibold text-muted uppercase tracking-wider text-xs">Atraso</th>
-                <th className="text-center px-4 py-3 font-semibold text-muted uppercase tracking-wider text-xs">Cuotas Pend.</th>
-                <th className="text-right px-4 py-3 font-semibold text-muted uppercase tracking-wider text-xs">Deuda Total</th>
-                <th className="text-center px-4 py-3 font-semibold text-muted uppercase tracking-wider text-xs">Último Pago</th>
-                <th className="px-4 py-3" aria-label="Acciones" />
+                <th className={`text-left ${TH}`}>Familia</th>
+                <th className={`text-left ${TH} hidden md:table-cell`}>A quién llamar</th>
+                <th className={`text-left ${TH}`}>Atraso</th>
+                <th className={`text-right ${TH}`}>Debe</th>
+                <th className={`text-right ${TH}`}>Acciones</th>
               </tr>
             </thead>
             <tbody>
               {loadingDeudores ? (
-                <TableLoader colSpan={7} text="Cargando deudores..." />
+                <TableLoader colSpan={5} text="Cargando deudores..." />
               ) : deudores.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="text-center py-16 px-4">
+                  <td colSpan={5} className="text-center py-16 px-4">
                     {errorDeudores ? (
                       <>
-                        <AlertTriangle className="w-12 h-12 text-secondary-300 mx-auto mb-3" />
+                        <AlertTriangle className="w-12 h-12 text-danger-300 mx-auto mb-3" />
                         <p className="text-danger-500 font-medium">{errorDeudores}</p>
                       </>
                     ) : (
                       <>
                         <PartyPopper className="w-12 h-12 text-success-400 mx-auto mb-3" />
-                        <p className="text-body font-medium">No hay cuotas pendientes</p>
-                        <p className="text-muted text-xs mt-1">Todos los alumnos están al día.</p>
+                        <p className="text-muted font-medium">Ninguna familia debe nada</p>
                       </>
                     )}
                   </td>
                 </tr>
               ) : (
-                paginatedDeudores.map(d => (
-                  <tr key={d.alumno.id} className="border-b border-card hover-row transition-colors">
-                    <td className="px-4 py-3 font-medium text-heading whitespace-nowrap">
-                      {d.alumno.apellido}, {d.alumno.nombre}
-                      {d.alumno.activo === false && <span className="ml-2 px-1.5 py-0.5 rounded text-[10px] font-semibold chip">Inactivo</span>}
-                      <span className="block text-xs text-muted font-normal">DNI {d.alumno.dni}</span>
+                paginatedDeudores.map((d) => (
+                  <tr key={d.familia.id} className="border-b border-card last:border-b-0 hover-row transition-colors">
+                    <td className="px-4 py-3">
+                      <Link to={`/familias?id=${d.familia.id}`} className="font-semibold text-heading hover:text-accent-500">
+                        Familia {d.familia.nombre}
+                      </Link>
+                      <span className="block text-xs text-muted">
+                        {listaDeNombres(d.socios)}{!d.familia.activo ? ' · dada de baja' : ''}
+                      </span>
+                      {/* En el celular el teléfono va acá: la columna no entra */}
+                      {d.responsable?.telefono && (
+                        <a href={`tel:${d.responsable.telefono}`} className="md:hidden inline-flex items-center gap-1 text-xs text-accent-500 mt-0.5">
+                          <Phone size={11} /> {fmtTelefono(d.responsable.telefono)}
+                        </a>
+                      )}
                     </td>
-                    <td className="px-4 py-3 text-body text-sm">{d.talleres.join(', ')}</td>
-                    <td className="px-4 py-3 text-center">{atrasoBadge(d.mesesAtraso)}</td>
-                    <td className="px-4 py-3 text-center font-medium text-body">{d.cuotasPendientes}</td>
-                    <td className="px-4 py-3 text-right font-bold text-danger-600">{fmtMoney(d.deudaTotal)}</td>
-                    <td className="px-4 py-3 text-center text-sm text-muted whitespace-nowrap">
-                      {d.ultimoPago ? fmtFechaDeTimestamp(d.ultimoPago) : 'Sin pagos'}
+                    <td className="px-4 py-3 hidden md:table-cell">
+                      {d.responsable ? (
+                        <>
+                          <span className="text-body">{d.responsable.nombre}</span>
+                          {d.responsable.telefono
+                            ? <a href={`tel:${d.responsable.telefono}`} className="block text-xs text-accent-500 hover:underline">{fmtTelefono(d.responsable.telefono)}</a>
+                            : <span className="block text-xs text-muted">Sin teléfono cargado</span>}
+                        </>
+                      ) : <span className="text-xs text-muted">Sin responsable cargado</span>}
                     </td>
-                    <td className="px-4 py-3 text-right">
-                      <button onClick={() => onViewCuenta(d.alumno.id)}
-                        className="inline-flex items-center gap-1 px-3 min-h-[36px] rounded-lg text-xs font-semibold text-accent-600 dark:text-accent-300 hover-surface transition-colors cursor-pointer whitespace-nowrap">
-                        Ver cuenta <ChevronRight className="w-3.5 h-3.5" />
-                      </button>
+                    <td className="px-4 py-3">
+                      {atrasoBadge(d)}
+                      {d.venceDesde && <span className="block text-xs text-muted mt-1 whitespace-nowrap">desde el {fmtFecha(d.venceDesde)}</span>}
+                    </td>
+                    <td className="px-4 py-3 text-right whitespace-nowrap">
+                      <span className="font-bold text-danger-600">{fmtMoney(d.deuda)}</span>
+                      <span className="block text-xs text-muted">
+                        {d.cuotasPendientes === 1 ? '1 cuota' : `${d.cuotasPendientes} cuotas`}
+                        {d.ultimoPago ? ` · último pago ${fmtFechaDeTimestamp(d.ultimoPago)}` : ''}
+                      </span>
+                      {d.saldoAFavor > 0 && <span className="block text-xs text-success-600">Tiene {fmtMoney(d.saldoAFavor)} a favor sin usar</span>}
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="flex items-center justify-end gap-1.5">
+                        {d.responsable?.telefono && mensaje && (
+                          <a href={linkWhatsApp(d.responsable.telefono, mensajeDeDeuda(mensaje, d))} target="_blank" rel="noreferrer"
+                            className="inline-flex items-center gap-1.5 px-3 min-h-[36px] rounded-lg border border-card text-body hover-surface text-xs font-semibold transition-colors"
+                            title={`Abre tu WhatsApp con el aviso ya escrito para ${d.responsable.nombre}`}>
+                            <MessageCircle className="w-4 h-4 text-success-500" /> Avisar
+                          </a>
+                        )}
+                        {puedeCobrar && (
+                          <Link to={`/cobrar?familia=${d.familia.id}`}
+                            className="inline-flex items-center gap-1.5 px-3 min-h-[36px] rounded-lg bg-success-50 text-success-700 hover:bg-success-100 text-xs font-semibold transition-colors">
+                            <HandCoins className="w-4 h-4" /> Cobrar
+                          </Link>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))
@@ -138,6 +163,11 @@ export default function DeudoresTab({
           />
         )}
       </div>
+      {deudores.length > 0 && !loadingDeudores && (
+        <p className="text-xs text-muted mt-2.5">
+          «Avisar» abre tu WhatsApp con el mensaje ya escrito: lo mandás vos, desde tu teléfono. El texto se cambia en Configuración.
+        </p>
+      )}
     </>
   );
 }

@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
-import { DollarSign, AlertTriangle, User, Settings } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { DollarSign, AlertTriangle, User, Settings, HandCoins } from 'lucide-react';
 import { usePuede } from '../../shared/hooks/useAuthStore';
 import PageLoader from '../../shared/components/PageLoader';
 import { useTesoreriaCuotas } from './hooks/useTesoreriaCuotas';
@@ -17,6 +18,7 @@ export default function TesoreriaPage() {
   const [activeTab, setActiveTab] = useState<Tab>('cuotas');
   // Vencimiento, combinación de descuentos y demás opciones: solo para quien administra precios y reglas
   const puedeConfigurar = usePuede('cuotas.configurar');
+  const puedeCobrar = usePuede('cuotas.cobrar');
 
   // Modal state
   const [showPagoModal, setShowPagoModal] = useState(false);
@@ -65,6 +67,12 @@ export default function TesoreriaPage() {
           <h1 className="text-2xl font-bold text-heading">Cuotas</h1>
           <p className="text-muted text-sm mt-0.5">Lo que cada socio debe y paga, mes a mes</p>
         </div>
+        {puedeCobrar && (
+          <Link to="/cobrar"
+            className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-gradient-to-r from-accent-500 to-accent-400 hover:from-accent-600 hover:to-accent-500 text-white font-semibold rounded-xl shadow-lg shadow-accent-500/20 transition-all hover:-translate-y-0.5 text-sm">
+            <HandCoins className="w-4 h-4" /> Cobrar a una familia
+          </Link>
+        )}
       </div>
 
       {/* ═══ Tabs ═══ */}
@@ -94,11 +102,7 @@ export default function TesoreriaPage() {
       )}
 
       {activeTab === 'deudores' && (
-        <DeudoresTab
-          {...deudoresHook}
-          talleres={cuotasHook.talleres}
-          onViewCuenta={id => { cuentaHook.selectAlumno(id); setActiveTab('cuenta'); }}
-        />
+        <DeudoresTab {...deudoresHook} />
       )}
 
       {activeTab === 'cuenta' && (

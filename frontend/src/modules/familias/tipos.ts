@@ -30,6 +30,8 @@ export interface CuentaDeFamilia {
   /** Pendientes con el vencimiento ya pasado: son las que cuentan como atraso */
   cuotasVencidas: number;
   alDia: boolean;
+  /** Lo que la familia pagó de más y todavía no se usó */
+  saldoAFavor?: number;
 }
 
 export interface FamiliaResumen {

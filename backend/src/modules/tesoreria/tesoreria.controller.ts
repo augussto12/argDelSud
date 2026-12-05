@@ -222,6 +222,9 @@ export const anularMovimiento = async (req: AuthRequest, res: Response): Promise
             if (!original) throw new HttpError(404, "Movimiento no encontrado.");
             if (original.origen === "contramovimiento") throw new HttpError(400, "Una anulación no se puede anular. Cargá el movimiento de nuevo.");
             if (original.origen === "cuota") throw new HttpError(400, "Este ingreso viene del cobro de una cuota: se anula anulando el pago, desde Cuotas.");
+            if (original.origen === "saldo_a_favor" || original.origen === "reclasificacion") {
+                throw new HttpError(400, "Este movimiento es el saldo a favor de un recibo: se anula anulando el recibo, desde la ficha de la familia.");
+            }
             if (original.revertidoPor) throw new HttpError(400, "El movimiento ya está anulado.");
 
             return crearContramovimiento(tx, original, req.user!.id, motivo);
@@ -359,7 +362,8 @@ export const exportarMovimientos = async (req: AuthRequest, res: Response): Prom
             ...movimientos.map((m) => [
                 dia(m.fecha), m.tipo, m.cuenta?.nombre, m.caja.nombre, m.cajaDestino?.nombre, m.centro?.nombre, plata(m.monto),
                 m.descripcion, m.comprobante_tipo?.replace("_", " "), m.comprobante_numero,
-                m.origen === "cuota" ? "cobro de cuota" : m.origen === "contramovimiento" ? "anulación" : "manual",
+                m.origen === "cuota" ? "cobro de cuota" : m.origen === "contramovimiento" ? "anulación"
+                    : m.origen === "saldo_a_favor" ? "pago a cuenta" : m.origen === "reclasificacion" ? "saldo a favor aplicado" : "manual",
                 m.revertidoPor ? "anulado" : "", m.registrado_por?.nombre,
             ]),
         ];

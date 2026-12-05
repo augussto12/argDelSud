@@ -11,6 +11,7 @@ import {
     aFamiliaResumen, crearFamilia as crearFamiliaEnBase, cuentaPorFamilia, CUENTA_SIN_DEUDA,
     DatosFamilia, DatosResponsable, SELECT_FAMILIA_RESUMEN, soloDigitos, sugerirFamilias,
 } from "./familias.service";
+import { saldosAFavor } from "../cobros/cobros.service";
 
 const ERRORES = { notFound: "Familia no encontrada." };
 
@@ -49,13 +50,14 @@ export const getFamilias = async (req: AuthRequest, res: Response): Promise<void
 
         // La deuda es dato de cobranza: solo para quien puede ver cuotas
         const cuentas = req.user!.permisos.has("cuotas.ver") ? await cuentaPorFamilia(familias.map((f) => f.id)) : null;
+        const aFavor = cuentas ? await saldosAFavor(familias.map((f) => f.id)) : null;
 
         res.json({
             ok: true,
             data: familias.map((f) => ({
                 ...aFamiliaResumen(f),
                 tieneAccesoPortal: f.usuarios.length > 0,
-                ...(cuentas ? { cuenta: cuentas.get(f.id) ?? CUENTA_SIN_DEUDA } : {}),
+                ...(cuentas ? { cuenta: { ...(cuentas.get(f.id) ?? CUENTA_SIN_DEUDA), saldoAFavor: aFavor?.get(f.id) ?? 0 } } : {}),
             })),
         });
     } catch (err) {
@@ -141,7 +143,8 @@ export const getFamiliaById = async (req: AuthRequest, res: Response): Promise<v
                 }),
             ]);
 
-            data.cuenta = cuentas.get(id) ?? CUENTA_SIN_DEUDA;
+            // Lo que la familia pagó de más y todavía no se usó
+            data.cuenta = { ...(cuentas.get(id) ?? CUENTA_SIN_DEUDA), saldoAFavor: (await saldosAFavor([id])).get(id) ?? 0 };
             data.cuotas = cuotas.map(({ inscripcion, pagos, descripcion, ...c }) => {
                 const abonado = pagos.reduce((s, p) => s + Number(p.monto_abonado), 0);
                 const saldo = c.estado === "pendiente" ? Math.max(0, Number(c.monto_final) - abonado) : 0;

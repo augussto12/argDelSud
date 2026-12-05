@@ -10,6 +10,7 @@ import {
 } from "./calculo";
 import { cargarPrecios, precioDeGrupoEn, precioSocialEn, type TablaPrecios } from "./precios.service";
 import { leerConfiguracion, paraCalculo } from "./configuracion.service";
+import { aplicarSaldoAFavor } from "../cobros/cobros.service";
 
 /**
  * Generación de las cuotas del mes.
@@ -283,6 +284,8 @@ export async function generarCuotasDeFamilia(familiaId: number, ctx: Contexto): 
         if (nuevas.length > 0) {
             const vencimiento = vencimientoDe(ctx);
             await tx.cuota.createMany({ data: nuevas.map((c) => filaDeCuota(c, ctx, vencimiento)), skipDuplicates: true });
+            // Si la familia tenía saldo a favor (pagó de más), se usa solo en las cuotas que acaban de nacer
+            await aplicarSaldoAFavor(tx, familiaId, null);
         }
         return { generadas: nuevas.length, avisos };
     });

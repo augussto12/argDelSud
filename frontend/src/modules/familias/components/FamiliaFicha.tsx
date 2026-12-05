@@ -13,6 +13,7 @@ import { MESES, fmtMoney } from '../../../shared/utils/format';
 import FamiliaFormModal from './FamiliaFormModal';
 import ResponsableFormModal from './ResponsableFormModal';
 import AjustesDeCuenta from './AjustesDeCuenta';
+import RecibosDeFamilia from './RecibosDeFamilia';
 import {
   BTN_SECUNDARIO, anioDe, fmtTelefono, linkWhatsApp,
   type CuotaDeFamilia, type FamiliaDetalle, type Responsable,
@@ -26,6 +27,7 @@ const MESES_A_LA_VISTA = 4;
 export default function FamiliaFicha({ id, onVolver }: { id: number; onVolver: () => void }) {
   const puedeEditar = usePuede('socios.gestionar');
   const puedeVerPortal = usePuede('portal.accesos');
+  const puedeCobrar = usePuede('cuotas.cobrar');
   const [familia, setFamilia] = useState<FamiliaDetalle | null>(null);
   const [error, setError] = useState('');
   const [editando, setEditando] = useState(false);
@@ -194,8 +196,13 @@ export default function FamiliaFicha({ id, onVolver }: { id: number; onVolver: (
                   </span>
                 </p>
               ) : <p className="mt-1 text-lg font-bold text-success-600">Al día</p>}
+              {(familia.cuenta.saldoAFavor ?? 0) > 0 && (
+                <p className="text-sm text-success-600 font-semibold mt-0.5">Tiene {fmtMoney(familia.cuenta.saldoAFavor ?? 0)} a favor: se usa solo en sus próximas cuotas</p>
+              )}
             </div>
-            <Link to="/cuotas" className={`${BTN_SECUNDARIO} ml-auto`}>Ir a Cuotas</Link>
+            {puedeCobrar
+              ? <Link to={`/cobrar?familia=${familia.id}`} className="ml-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-accent-500 hover:bg-accent-600 text-white font-semibold rounded-xl transition-colors text-sm">Cobrar</Link>
+              : <Link to="/cuotas" className={`${BTN_SECUNDARIO} ml-auto`}>Ir a Cuotas</Link>}
           </div>
           {meses.length === 0 && <p className="px-4 py-6 text-sm text-muted">Todavía no tiene cuotas generadas.</p>}
           {mesesVisibles.map((m) => {
@@ -230,6 +237,9 @@ export default function FamiliaFicha({ id, onVolver }: { id: number; onVolver: (
           )}
         </section>
       )}
+
+      {/* ── Recibos emitidos ── */}
+      {familia.cuenta && <RecibosDeFamilia familiaId={familia.id} onCambio={cargar} />}
 
       {/* ── Portal ── */}
       {familia.accesos && (

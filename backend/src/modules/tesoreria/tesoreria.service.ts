@@ -23,20 +23,31 @@ export const CUENTA_CUOTA_SOCIAL = "cuota_social";
 
 const MESES = ["", "enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
 
-/** Ingreso en tesorería por el cobro de una cuota. Se llama dentro de la transacción del pago. */
+/** Clave de la cuenta donde queda lo que una familia pagó de más, hasta que se aplica a una cuota. */
+export const CUENTA_PAGOS_A_CUENTA = "pagos_a_cuenta";
+
+/** La cuenta que el sistema usa por su cuenta para algo (cuotas, cuota social, pagos a cuenta). */
+export async function cuentaDelSistema(tx: Tx, clave: string, script: string): Promise<{ id: number }> {
+    const cuenta = await tx.cuenta.findUnique({ where: { clave }, select: { id: true } });
+    if (!cuenta) throw new HttpError(503, `Falta una cuenta de tesorería: corré database/${script}.`);
+    return cuenta;
+}
+
+/**
+ * Ingreso en tesorería por el cobro de una cuota. Se llama dentro de la transacción del pago.
+ * `cajaId` indica a qué caja entra; sin él, a la caja del medio de pago.
+ */
 export async function registrarIngresoDeCuota(
     tx: Tx,
     pago: { id: number; cuota_id: number; monto_abonado: Decimal; metodo_pago: string },
-    usuarioId: number
+    usuarioId: number | null,
+    cajaId?: number
 ): Promise<void> {
     const general = await tx.cuenta.findUnique({ where: { clave: CUENTA_CUOTAS }, select: { id: true } });
     if (!general) throw new HttpError(503, "Falta la cuenta de cuotas en tesorería: corré database/10_tesoreria.sql.");
 
     // Cada medio de cobro va a su caja (efectivo → Efectivo, transferencia → Banco…)
-    const medio = await tx.medioPago.findUnique({ where: { clave: pago.metodo_pago }, select: { caja_id: true } });
-    const cajaId = medio?.caja_id
-        ?? (await tx.caja.findFirst({ where: { activo: true }, orderBy: { id: "asc" }, select: { id: true } }))?.id;
-    if (!cajaId) throw new HttpError(503, "No hay ninguna caja activa en tesorería para recibir el cobro.");
+    const cajaDelCobro = cajaId ?? await cajaDeMedio(tx, pago.metodo_pago);
 
     const cuota = await tx.cuota.findUnique({
         where: { id: pago.cuota_id },
@@ -75,7 +86,7 @@ export async function registrarIngresoDeCuota(
             fecha: hoyFecha(),
             tipo: "ingreso",
             cuenta_id: cuentaId,
-            caja_id: cajaId,
+            caja_id: cajaDelCobro,
             monto: pago.monto_abonado,
             descripcion,
             centro_id: centroId,
@@ -86,13 +97,23 @@ export async function registrarIngresoDeCuota(
     });
 }
 
+/** La caja a la que entra un medio de cobro; si el medio no tiene una, la primera caja activa. */
+export async function cajaDeMedio(tx: Tx, medio: string): Promise<number> {
+    const fila = await tx.medioPago.findUnique({ where: { clave: medio }, select: { caja_id: true } });
+    const cajaId = fila?.caja_id
+        ?? (await tx.caja.findFirst({ where: { activo: true }, orderBy: { id: "asc" }, select: { id: true } }))?.id;
+    if (!cajaId) throw new HttpError(503, "No hay ninguna caja activa en tesorería para recibir el cobro.");
+    return cajaId;
+}
+
 type MovimientoBase = {
     id: number; tipo: string; cuenta_id: number | null; caja_id: number; caja_destino_id: number | null;
     monto: Decimal; descripcion: string | null; centro_id: number | null; pago_id: number | null;
+    recibo_id?: number | null;
 };
 
 /** Anula un movimiento con otro igual y de signo contrario, con fecha de hoy. */
-export async function crearContramovimiento(tx: Tx, original: MovimientoBase, usuarioId: number, motivo: string) {
+export async function crearContramovimiento(tx: Tx, original: MovimientoBase, usuarioId: number | null, motivo: string) {
     return tx.movimiento.create({
         data: {
             fecha: hoyFecha(),
@@ -106,6 +127,8 @@ export async function crearContramovimiento(tx: Tx, original: MovimientoBase, us
             origen: "contramovimiento",
             revierte_id: original.id,
             pago_id: original.pago_id,
+            // El saldo a favor de un recibo se calcula sumando sus movimientos: la anulación tiene que contar
+            recibo_id: original.recibo_id ?? null,
             motivo,
             registrado_por_id: usuarioId,
         },

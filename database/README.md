@@ -22,6 +22,7 @@ database/
 ├── 12_actividades.sql  ← Disciplinas, niveles y sedes; los grupos suman categoría por año de nacimiento
 ├── 13_cuotas_conceptos.sql ← Cuota social y de actividad, precios con vigencia y configuración del club
 ├── 14_descuentos.sql   ← Tipos de descuento, reglas (hermano, segunda actividad) y descuentos asignados
+├── 15_recibos.sql      ← Recibos numerados por familia, medios de pago y saldo a favor
 └── 99_drop_all.sql     ← ⚠️ Elimina todo (solo en dev)
 ```
 
@@ -42,9 +43,10 @@ psql -U user -d mydb -f database/11_familias.sql
 psql -U user -d mydb -f database/12_actividades.sql
 psql -U user -d mydb -f database/13_cuotas_conceptos.sql
 psql -U user -d mydb -f database/14_descuentos.sql
+psql -U user -d mydb -f database/15_recibos.sql
 ```
 
-El **09** va después del seed: les carga los permisos a los roles que el seed crea. Del **10** al **14** van en ese orden, cada uno después del anterior.
+El **09** va después del seed: les carga los permisos a los roles que el seed crea. Del **10** al **15** van en ese orden, cada uno después del anterior.
 
 ### Actualizar una base que ya existe
 
@@ -61,12 +63,18 @@ psql -U user -d mydb -f database/11_familias.sql
 psql -U user -d mydb -f database/12_actividades.sql
 psql -U user -d mydb -f database/13_cuotas_conceptos.sql
 psql -U user -d mydb -f database/14_descuentos.sql
+psql -U user -d mydb -f database/15_recibos.sql
 ```
 
 Todos se pueden correr más de una vez y ninguno borra nada. Se corren con el usuario dueño de las tablas (`postgres`),
 en este orden, **antes** de subir el backend nuevo.
 
-- **06**, **08**, **09**, **10**, **11**, **12**, **13** y **14** son obligatorios: sin ellos el backend no arranca (y dice cuál falta).
+- **06**, **08**, **09** y del **10** al **15** son obligatorios: sin ellos el backend no arranca (y dice cuál falta).
+- **15** crea los recibos: todo cobro sale con un recibo numerado, que es de una familia y puede cubrir varias cuotas y
+  pagarse con más de un medio. Lo que una familia paga de más queda como saldo a favor (cuenta «Pagos a cuenta» de tesorería)
+  y se aplica solo a sus próximas cuotas. Un recibo no se borra: se anula, con motivo. La base rechaza borrar o cambiar el
+  importe de recibos y pagos. Los pagos que ya existían reciben su recibo (uno por pago, numerados por fecha) la primera
+  vez que arranca el backend nuevo.
 - **14** crea los tipos de descuento con sus valores iniciales (Hermano 50 %, Segunda actividad 0 %, Comisión directiva 100 %,
   Personal del club 0 %, Beca) y copia las becas que ya existían como descuentos asignados de tipo Beca. La tabla `becas`
   queda como dato viejo. Los porcentajes se cambian desde **Descuentos y becas → Tipos y reglas**.
@@ -101,7 +109,7 @@ psql -U user -d mydb -f database/04_seed_demo.sql
 
 Genera 60 alumnos en 50 familias (diez con dos hermanos), 5 disciplinas (fútbol con Liga, Preliga y Academia por año de
 nacimiento), 10 grupos en dos sedes, precios con un aumento a mitad de temporada, cuota social, becas y una familia de
-comisión directiva, 9 meses de cuotas con sus pagos (que también entran a tesorería) y 5 semanas de asistencia. Las cuotas
+comisión directiva, 9 meses de cuotas, un recibo por cada cobro a una familia (que también entra a tesorería) y 5 semanas de asistencia. Las cuotas
 se generan con la misma función que usa el sistema: los hermanos tienen su descuento y cada cuota guarda la frase que lo
 explica. Todo con fechas relativas a hoy (el Dashboard y las Métricas se ven con datos reales).
 
@@ -131,7 +139,7 @@ No toca usuarios, roles ni días. `--archivar` y `--reset` exigen escribir el no
 
 ```bash
 cd backend
-npm test                                          # el cálculo de cuotas, sin base de datos (hermanos, becas, combinaciones)
+npm test                                          # el cálculo de cuotas y la imputación de un cobro, sin base de datos
 node scripts/api-check.mjs http://localhost:3000/api   # toda la API, contra una base de PRUEBAS con el backend levantado
 ```
 

@@ -29,6 +29,8 @@ export const configuracionSchema = z
         alta_dia_corte: z.number().int().min(1, "El día va del 1 al 31").max(31, "El día va del 1 al 31").nullable(),
         alta_porcentaje: z.number().min(0, "El porcentaje va de 0 a 100").max(100, "El porcentaje va de 0 a 100"),
         generacion_automatica: z.boolean(),
+        // El texto del aviso de deuda por WhatsApp. Admite {responsable}, {socios} y {monto}.
+        mensaje_deuda: z.string().trim().min(10, "El mensaje es muy corto").max(600, "Máximo 600 caracteres"),
     })
     .partial()
     .refine((c) => Object.keys(c).length > 0, { message: "No hay nada para cambiar" });

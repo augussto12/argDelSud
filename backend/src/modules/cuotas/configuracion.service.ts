@@ -35,4 +35,5 @@ export const configuracionPublica = (c: Configuracion) => ({
     alta_dia_corte: c.alta_dia_corte,
     alta_porcentaje: Number(c.alta_porcentaje),
     generacion_automatica: c.generacion_automatica,
+    mensaje_deuda: c.mensaje_deuda,
 });

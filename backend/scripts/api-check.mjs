@@ -1,7 +1,7 @@
-// Chequeo de regresión de la API: ~330 pruebas sobre auth, permisos, alumnos, familias, grupos,
-// disciplinas, precios, cuotas, pagos, descuentos y becas, asistencia, usuarios, métricas, vista
+// Chequeo de regresión de la API: ~360 pruebas sobre auth, permisos, alumnos, familias, grupos,
+// disciplinas, precios, cuotas, cobros con recibo, descuentos y becas, asistencia, usuarios, métricas, vista
 // del profesor, portal del socio, tesorería y roles configurables.
-// (El cálculo de las cuotas tiene además sus propias pruebas, sin base de datos: `npm test`.)
+// (El cálculo de las cuotas y la imputación de un cobro tienen además sus pruebas sin base de datos: `npm test`.)
 //
 // ⚠️  CREA Y DESACTIVA DATOS DE PRUEBA (alumnos "Prueba", un taller "Taller Probe", un usuario
 //     probe…@test.com), genera las cuotas del mes en curso y, mientras corre, cambia la
@@ -509,7 +509,7 @@ r = await call('GET', '/portal/resumen', undefined, tkSocio);
 check('el socio ve solo a su alumno', r.status === 200 && r.json.data.alumnos.length === 1 && r.json.data.alumnos[0].id === alumnoA.id, `alumnos=${JSON.stringify(r.json.data?.alumnos?.map(a => a.id))}`);
 const carnetToken = r.json.data?.alumnos?.[0]?.carnetToken;
 
-for (const ruta of ['/alumnos', '/familias', `/familias/${famA}`, '/profesores', '/talleres', '/mis-cursos', '/cuotas', '/cuotas/deudores', '/cuotas/mes', '/cuotas/configuracion', `/cuotas/familia/${famA}/calculo`, '/descuentos', '/descuentos/tipos', '/precios', '/actividades/estructura', '/usuarios', '/dashboard/stats', '/metricas', '/auditoria', `/asistencias/taller/${taller.id}?fecha=${hoyAR}`, '/portal-admin/accesos']) {
+for (const ruta of ['/alumnos', '/familias', `/familias/${famA}`, '/profesores', '/talleres', '/mis-cursos', '/cuotas', '/cuotas/deudores', '/cuotas/mes', '/cuotas/configuracion', `/cuotas/familia/${famA}/calculo`, '/descuentos', '/descuentos/tipos', '/precios', '/actividades/estructura', '/cobros/deudores', '/cobros/recibos', `/cobros/familia/${famA}`, '/usuarios', '/dashboard/stats', '/metricas', '/auditoria', `/asistencias/taller/${taller.id}?fecha=${hoyAR}`, '/portal-admin/accesos']) {
   r = await call('GET', ruta, undefined, tkSocio);
   check(`socio NO puede leer ${ruta.split('?')[0]}`, r.status === 403, `status ${r.status}`);
 }
@@ -945,6 +945,109 @@ check('si el club lo decide, el portal muestra la cuota social aparte', r.status
 await call('PUT', '/cuotas/configuracion', { mostrar_social_familias: false });
 if (accesoH?.id) await call('PUT', `/portal-admin/accesos/${accesoH.id}`, { activo: false });
 
+// ─── Cobrar a una familia: recibo, saldo a favor y anulación ───
+// La familia debe la cuota social de Felipe ($ 7.000) y lo que le queda de su actividad ($ 22.500).
+const abonado = (c) => (c?.pagos || []).filter(p => !p.anulado).reduce((s, p) => s + Number(p.monto_abonado), 0);
+r = await call('GET', `/cobros/familia/${famH}`);
+check('para cobrar: lo que debe la familia, en el orden en que se paga (primero la social)',
+  r.status === 200 && r.json.data.deuda === 29500 && r.json.data.pendientes.length === 2 && r.json.data.pendientes[0].concepto === 'social' && r.json.data.saldo_a_favor === 0 && r.json.data.medios.length === 3 && r.json.data.ultimo_medio === 'efectivo',
+  `status ${r.status} deuda=${r.json.data?.deuda} pendientes=${r.json.data?.pendientes?.length} ultimo=${r.json.data?.ultimo_medio}`);
+
+const cobroParcial = { familia_id: famH, medios: [{ medio: 'efectivo', monto: 10000 }, { medio: 'transferencia', monto: 5000, numero_operacion: 'OP-123' }], idempotencia: `probe-${uniq}-a` };
+r = await call('POST', '/cobros', cobroParcial);
+const reciboParcial = r.json.data;
+check('cobro parcial con dos medios: sale un recibo numerado y se imputa de la más vieja a la más nueva',
+  r.status === 201 && reciboParcial.numero > 0 && reciboParcial.total === 15000 && reciboParcial.items.length === 2 && reciboParcial.items.find(i => i.concepto === 'social')?.monto === 7000 && reciboParcial.items.find(i => i.concepto === 'actividad')?.monto === 8000 && reciboParcial.a_cuenta === 0 && reciboParcial.medios.length === 2 && reciboParcial.medios[1].numero_operacion === 'OP-123',
+  `status ${r.status} ${r.json.message || ''} items=${JSON.stringify(reciboParcial?.items?.map(i => [i.concepto, i.monto]))}`);
+r = await call('POST', '/cobros', cobroParcial);
+check('el mismo cobro enviado dos veces (doble clic) se carga una sola', r.status === 200 && r.json.repetido === true && r.json.data.id === reciboParcial.id, `status ${r.status} repetido=${r.json.repetido}`);
+cH2 = (await cuotasDe(h2.id))[0];
+check('la cuota social quedó pagada y la actividad con lo que falta', (await cuotasDe(h2.id, 'social'))[0].estado === 'pagada' && cH2.estado === 'pendiente' && abonado(cH2) === 8000, `abonado=${abonado(cH2)} estado=${cH2.estado}`);
+r = await call('GET', `/tesoreria/movimientos?desde=${hoyStr}&hasta=${hoyStr}`);
+let movsH = (r.json.data || []).filter(m => (m.descripcion || '').includes(apeH));
+check('cada parte del cobro entra a tesorería en la caja de su medio',
+  movsH.some(m => Number(m.monto) === 3000 && m.caja.id === cajaEf.id && m.cuenta.id === ctaIngreso.id) && movsH.some(m => Number(m.monto) === 5000 && m.caja.id === cajaBa.id && m.cuenta.id === ctaIngreso.id),
+  `montos=${movsH.map(m => `${m.monto}@${m.caja.nombre}`)}`);
+
+r = await call('GET', `/cuotas/${socialH2.id}`);
+const pagoSocial = (r.json.data?.pagos || []).find(p => !p.anulado);
+check('cada pago dice de qué recibo es', pagoSocial?.recibo?.numero === reciboParcial.numero, `recibo=${pagoSocial?.recibo?.numero}`);
+r = await call('PATCH', `/cuotas/pagos/${pagoSocial?.id}/anular`);
+check('un pago de un recibo que cubre varias cuotas no se anula suelto', r.status === 400 && /recibo/.test(r.json.message || ''), `status ${r.status} ${r.json.message || ''}`);
+
+// Paga de más: lo que sobra queda a favor
+const cajasAntes = await saldosTes();
+r = await call('POST', '/cobros', { familia_id: famH, medios: [{ medio: 'transferencia', monto: 20000 }], idempotencia: `probe-${uniq}-b` });
+const reciboDeMas = r.json.data;
+check('pagar de más: cancela lo que debía y el resto queda a favor',
+  r.status === 201 && reciboDeMas.items.length === 1 && reciboDeMas.items[0].monto === 14500 && reciboDeMas.a_cuenta === 5500 && reciboDeMas.saldo_disponible === 5500 && reciboDeMas.numero === reciboParcial.numero + 1,
+  `status ${r.status} a_cuenta=${reciboDeMas?.a_cuenta} numero=${reciboDeMas?.numero}`);
+r = await call('GET', `/familias/${famH}`);
+check('la familia queda sin deuda y con saldo a favor', r.json.data.cuenta.deuda === 0 && r.json.data.cuenta.saldoAFavor === 5500 && (await call('GET', `/cobros/familia/${famH}`)).json.data.saldo_a_favor === 5500, `cuenta=${JSON.stringify(r.json.data?.cuenta)}`);
+const ctaACuenta = (await call('GET', '/tesoreria/config')).json.data.cuentas.find(c => c.clave === 'pagos_a_cuenta');
+r = await call('GET', `/tesoreria/movimientos?desde=${hoyStr}&hasta=${hoyStr}`);
+check('en tesorería el sobrante entra a la cuenta «Pagos a cuenta»',
+  !!ctaACuenta && (r.json.data || []).some(m => m.origen === 'saldo_a_favor' && Number(m.monto) === 5500 && m.cuenta.id === ctaACuenta.id && m.caja.id === cajaBa.id && (m.descripcion || '').includes(apeH)),
+  `cuenta=${ctaACuenta?.nombre}`);
+
+// Nace una cuota nueva: el saldo a favor se usa solo
+r = await call('POST', `/talleres/${grupoPre.id}/inscribir`, { alumno_id: h3.id });
+const socialH3 = (await cuotasDe(h3.id, 'social'))[0];
+check('el saldo a favor se aplica solo a las cuotas que nacen después',
+  r.status === 201 && r.json.cuotasGeneradas === 2 && abonado(socialH3) === 5500 && socialH3.pagos.some(p => p.metodo_pago === 'saldo_a_favor') && Number((await cuotasDe(h3.id))[0]?.monto_final) === 15000,
+  `generadas=${r.json.cuotasGeneradas} abonado=${abonado(socialH3)}`);
+r = await call('GET', `/cobros/familia/${famH}`);
+check('y la familia queda sin saldo a favor', r.json.data.saldo_a_favor === 0 && r.json.data.deuda === 16500, `saldo=${r.json.data?.saldo_a_favor} deuda=${r.json.data?.deuda}`);
+r = await call('GET', `/cobros/recibos/${reciboDeMas.id}`);
+check('el recibo muestra en qué se usó lo que había sobrado', r.status === 200 && r.json.data.aplicaciones.length === 1 && r.json.data.aplicaciones[0].monto === 5500 && r.json.data.saldo_disponible === 0, `aplicaciones=${JSON.stringify(r.json.data?.aplicaciones)}`);
+const cajasConSaldoUsado = await saldosTes();
+check('usar el saldo a favor no mueve la caja: solo cambia de cuenta', cerca(cajasConSaldoUsado.ba, cajasAntes.ba + 20000) && cerca(cajasConSaldoUsado.ef, cajasAntes.ef), `banco ${cajasAntes.ba} → ${cajasConSaldoUsado.ba}`);
+
+// Anular el recibo
+r = await call('POST', `/cobros/recibos/${reciboDeMas.id}/anular`, { motivo: 'x' });
+check('anular un recibo pide un motivo', r.status === 400, `status ${r.status}`);
+r = await call('POST', `/cobros/recibos/${reciboDeMas.id}/anular`, { motivo: 'Transferencia rechazada por el banco' });
+check('anular un recibo: queda registrado con su motivo y sus cuotas vuelven a pendiente',
+  r.status === 200 && r.json.data.anulado === true && r.json.data.motivo_anulacion === 'Transferencia rechazada por el banco' && r.json.data.saldo_disponible === 0 && /1 cuota volvió/.test(r.json.message || ''),
+  `status ${r.status} ${r.json.message || ''}`);
+r = await call('GET', `/cobros/familia/${famH}`);
+check('se desaplica también lo pagado con su saldo a favor: vuelve toda la deuda', r.json.data.deuda === 36500 && r.json.data.saldo_a_favor === 0 && abonado((await cuotasDe(h3.id, 'social'))[0]) === 0, `deuda=${r.json.data?.deuda}`);
+const cajasDespues = await saldosTes();
+check('en tesorería la anulación deja las cajas como estaban', cerca(cajasDespues.ba, cajasAntes.ba) && cerca(cajasDespues.ef, cajasAntes.ef), `banco ${cajasAntes.ba} → ${cajasDespues.ba}`);
+r = await call('POST', `/cobros/recibos/${reciboDeMas.id}/anular`, { motivo: 'otra vez, por las dudas' });
+check('un recibo no se anula dos veces', r.status === 400, `status ${r.status}`);
+
+r = await call('POST', '/cobros', { familia_id: famH, cuota_ids: [cH2.id], medios: [{ medio: 'efectivo', monto: 14500 }] });
+check('cobrar solo las cuotas elegidas; el número de un recibo anulado no se vuelve a usar', r.status === 201 && r.json.data.numero === reciboDeMas.numero + 1 && r.json.data.items.length === 1 && r.json.data.items[0].cuota_id === cH2.id, `status ${r.status} numero=${r.json.data?.numero}`);
+r = await call('POST', '/cobros', { familia_id: famH, cuota_ids: [cuotaA.id], medios: [{ medio: 'efectivo', monto: 100 }] });
+check('no se cobra una cuota de otra familia (409)', r.status === 409, `status ${r.status}`);
+r = await call('POST', '/cobros', { familia_id: famH, medios: [{ medio: 'cheque', monto: 100 }] });
+check('un medio de pago que no existe se rechaza', r.status === 400, `status ${r.status}`);
+r = await call('POST', '/cobros', { familia_id: famH, medios: [] });
+check('un cobro sin medio de pago se rechaza', r.status === 400, `status ${r.status}`);
+r = await call('POST', '/cobros', { familia_id: 999999, medios: [{ medio: 'efectivo', monto: 100 }] });
+check('cobrarle a una familia que no existe devuelve 404', r.status === 404, `status ${r.status}`);
+
+// El QR del recibo
+r = await call('GET', `/cobros/verificar/${reciboParcial.codigo}`, undefined, '');
+check('verificación pública del recibo (QR): sin login y sin datos de más',
+  r.status === 200 && r.json.data.numero === reciboParcial.numero && r.json.data.total === 15000 && r.json.data.anulado === false && r.json.data.items.every(i => i.alumno === 'Felipe') && !('codigo' in r.json.data) && !('responsable' in r.json.data),
+  `status ${r.status}`);
+check('en el recibo que ve la familia la cuota social va sumada a la actividad: un solo renglón',
+  r.json.data?.items.length === 1 && r.json.data.items[0].monto === 15000 && r.json.data.items[0].descripcion.includes('Preliga'), `items=${JSON.stringify(r.json.data?.items)}`);
+r = await call('GET', `/cobros/verificar/${reciboDeMas.codigo}`, undefined, '');
+check('un recibo anulado figura como anulado al verificarlo', r.status === 200 && r.json.data.anulado === true, `status ${r.status}`);
+r = await call('GET', `/cobros/verificar/${'0'.repeat(32)}`, undefined, '');
+check('un código inventado es inválido (404)', r.status === 404, `status ${r.status}`);
+
+r = await call('GET', `/cobros/recibos?familia_id=${famH}`);
+check('recibos de la familia: del más nuevo al más viejo, con los anulados', r.status === 200 && r.json.data.length >= 5 && r.json.data[0].numero > r.json.data[1].numero && r.json.data.some(x => x.anulado), `n=${r.json.data?.length}`);
+r = await call('GET', '/cobros/deudores');
+const deudorH = (r.json.data || []).find(d => d.familia.id === famH);
+check('deudores por familia: cuánto debe, quiénes y a quién llamar',
+  r.status === 200 && deudorH?.deuda === 22000 && deudorH.socios.includes('Mateo') && deudorH.responsable?.telefono === '2235' + uniq && typeof r.json.mensaje === 'string' && r.json.mensaje.includes('{monto}'),
+  `deuda=${deudorH?.deuda} socios=${deudorH?.socios}`);
+
 // Precios y reglas es un permiso aparte: ni quien genera cuotas ni quien arma los grupos lo tiene por eso
 r = await call('POST', '/roles', { nombre: 'Cobrador probe ' + uniq, alcance: 'todo', permisos: ['cuotas.cobrar', 'cuotas.ajustar', 'descuentos.ver', 'actividades.gestionar'] });
 const rolCob = r.json.data;
@@ -967,6 +1070,10 @@ r = await call('POST', '/descuentos', { tipo_descuento_id: tipoBeca.id, alumno_i
 check('quien solo ve descuentos no otorga una beca (403)', r.status === 403, `status ${r.status}`);
 r = await call('POST', `/cuotas/familia/${famH}/recalcular`, {}, tkCob);
 check('quien puede generar cuotas puede recalcular las de una familia', r.status === 200, `status ${r.status}`);
+r = await call('POST', `/cobros/recibos/${reciboParcial.id}/anular`, { motivo: 'no debería poder' }, tkCob);
+check('quien cobra no anula un recibo si no tiene ese permiso (403)', r.status === 403, `status ${r.status}`);
+r = await call('POST', '/cobros', { familia_id: famH, medios: [{ medio: 'efectivo', monto: 1000 }] }, tkCob);
+check('y quien tiene el permiso de cobrar, cobra', r.status === 201 && r.json.data.registrado_por?.nombre === 'Cob Probe', `status ${r.status}`);
 if (usrCob?.id) await call('DELETE', `/usuarios/${usrCob.id}`);
 if (rolCob?.id) await call('PUT', `/roles/${rolCob.id}`, { activo: false });
 

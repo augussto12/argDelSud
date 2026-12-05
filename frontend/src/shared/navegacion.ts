@@ -1,6 +1,6 @@
 import {
   LayoutDashboard, Users, GraduationCap, Building2, ClipboardCheck, DollarSign, Award,
-  Shield, ScrollText, BarChart3, Smartphone, BookOpen, KeyRound, Wallet, Home, Tag,
+  Shield, ScrollText, BarChart3, Smartphone, BookOpen, KeyRound, Wallet, Home, Tag, HandCoins,
 } from 'lucide-react';
 import type { User } from './types';
 import type { Alcance, Permiso } from './permisos';
@@ -35,6 +35,8 @@ export const SECCIONES: Seccion[] = [
   // Los grupos, ordenados por disciplina y nivel (la ruta se sigue llamando /talleres)
   { to: '/talleres', label: 'Actividades', icon: Building2, permisos: ['actividades.ver'], alcance: 'todo' },
   { to: '/asistencia', label: 'Asistencia', labelAsignado: 'Pasar lista', icon: ClipboardCheck, permisos: ['asistencia.ver'] },
+  // Cobrar: se busca la familia, se confirma lo que debe y sale el recibo. Es la pantalla del día a día.
+  { to: '/cobrar', label: 'Cobrar', icon: HandCoins, permisos: ['cuotas.cobrar'], alcance: 'todo' },
   // Cuotas: lo que cada alumno debe y paga. Tesorería: la plata real del club, por cuenta y por caja.
   { to: '/cuotas', label: 'Cuotas', icon: DollarSign, permisos: ['cuotas.ver'] },
   // Cuánto se cobra (cuota social y cada actividad) y qué se descuenta, a quién y hasta cuándo
@@ -68,7 +70,7 @@ export function seccionesDe(user: User | null | undefined): Seccion[] {
 export const RUTA_SIN_ACCESO = '/sin-acceso';
 
 /** Secciones de trabajo diario: si el usuario puede entrar a alguna, arranca ahí (en este orden). */
-const INICIO_PREFERIDO = ['/', '/mis-cursos', '/tesoreria', '/cuotas', '/asistencia'];
+const INICIO_PREFERIDO = ['/', '/mis-cursos', '/tesoreria', '/cobrar', '/cuotas', '/asistencia'];
 
 /**
  * Pantalla inicial: el portal para las familias y, para el resto, su sección de trabajo

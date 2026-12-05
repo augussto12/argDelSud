@@ -17,6 +17,8 @@ interface Configuracion {
   alta_dia_corte: number | null;
   alta_porcentaje: number;
   generacion_automatica: boolean;
+  /** El texto del aviso de deuda por WhatsApp. Admite {responsable}, {socios} y {monto} */
+  mensaje_deuda: string;
 }
 
 const INPUT = 'py-2 px-3 rounded-lg border bg-input border-input text-body text-sm font-medium';
@@ -191,6 +193,19 @@ export default function ConfiguracionTab() {
             <span className="block text-xs text-muted">Una vez por día y al inscribir a alguien. Si se apaga, las cuotas se generan solo con el botón «Actualizar».</span>
           </span>
         </label>
+      </div>
+
+      <div className={TARJETA}>
+        <h3 className={TITULO}>Aviso de deuda por WhatsApp</h3>
+        <p className={AYUDA}>
+          Es el mensaje que queda escrito al tocar «Avisar» en Deudores. Lo manda cada persona desde su propio WhatsApp.
+          Donde dice <code>{'{responsable}'}</code>, <code>{'{socios}'}</code> y <code>{'{monto}'}</code> van los datos de cada familia.
+        </p>
+        <textarea value={config.mensaje_deuda} rows={4} maxLength={600} aria-label="Mensaje de aviso de deuda"
+          onChange={e => set('mensaje_deuda', e.target.value)} className={`${INPUT} w-full resize-y`} />
+        <p className="text-xs text-muted mt-1.5">
+          Así lo recibe una familia: «{config.mensaje_deuda.split('{responsable}').join('Laura').split('{socios}').join('Santino y Felipe').split('{monto}').join('$45.000')}»
+        </p>
       </div>
 
       <div className="flex items-center gap-3 pb-2">

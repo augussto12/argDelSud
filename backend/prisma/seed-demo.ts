@@ -280,22 +280,32 @@ async function main() {
         // Los movimientos de tesorería no se pueden borrar (lo impide un trigger). En una base
         // local, donde el usuario es dueño de las tablas, se lo apaga un momento para limpiar
         // los que vienen de cobros de cuotas. En producción esto falla, y está bien que falle.
+        // Lo mismo con los pagos y los recibos: la base no deja borrarlos.
+        const INMUTABLES: [string, string][] = [
+            ["movimientos", "trg_movimientos_inmutables"], ["pagos", "trg_pagos_inmutables"],
+            ["recibos", "trg_recibos_inmutables"], ["recibo_medios", "trg_recibo_medios_inmutables"],
+        ];
+        const candados = (accion: "DISABLE" | "ENABLE") =>
+            INMUTABLES.map(([tabla, trigger]) => prisma.$executeRawUnsafe(`ALTER TABLE argentinos_del_sud.${tabla} ${accion} TRIGGER ${trigger}`));
         try {
             await prisma.$transaction([
-                prisma.$executeRawUnsafe("ALTER TABLE argentinos_del_sud.movimientos DISABLE TRIGGER trg_movimientos_inmutables"),
-                prisma.$executeRawUnsafe("DELETE FROM argentinos_del_sud.movimientos WHERE revierte_id IS NOT NULL AND pago_id IS NOT NULL"),
-                prisma.$executeRawUnsafe("DELETE FROM argentinos_del_sud.movimientos WHERE pago_id IS NOT NULL"),
-                prisma.$executeRawUnsafe("ALTER TABLE argentinos_del_sud.movimientos ENABLE TRIGGER trg_movimientos_inmutables"),
+                ...candados("DISABLE"),
+                prisma.$executeRawUnsafe("DELETE FROM argentinos_del_sud.movimientos WHERE revierte_id IS NOT NULL AND (pago_id IS NOT NULL OR recibo_id IS NOT NULL)"),
+                prisma.$executeRawUnsafe("DELETE FROM argentinos_del_sud.movimientos WHERE pago_id IS NOT NULL OR recibo_id IS NOT NULL"),
+                prisma.pago.deleteMany(),
+                prisma.reciboMedio.deleteMany(),
+                prisma.recibo.deleteMany(),
+                prisma.contador.updateMany({ where: { clave: "recibo" }, data: { valor: 0 } }),
+                ...candados("ENABLE"),
             ]);
         } catch {
-            console.error("\n✖ No se pudieron limpiar los movimientos de tesorería de los cobros (hace falta ser dueño de la tabla).\n  --reset es solo para bases locales o de prueba. Usá --archivar, que no borra nada.\n");
+            console.error("\n✖ No se pudieron limpiar los cobros y sus movimientos de tesorería (hace falta ser dueño de las tablas).\n  --reset es solo para bases locales o de prueba. Usá --archivar, que no borra nada.\n");
             process.exit(1);
         }
         await prisma.$transaction([
             prisma.usuarioAlumno.deleteMany(),
             prisma.novedad.deleteMany(),
             prisma.asistencia.deleteMany(),
-            prisma.pago.deleteMany(),
             prisma.cuota.deleteMany(),
             prisma.descuentoAsignado.deleteMany(),
             prisma.beca.deleteMany(),
@@ -588,7 +598,14 @@ async function main() {
     const tasaDePago = (atras: number) => [0.52, 0.86, 0.94, 0.97][atras] ?? 0.985;
     // Unas pocas familias morosas crónicas: dejaron de pagar hace 2-3 meses
     const morosas = new Set(idsFamilias.filter((_, i) => i % 11 === 5));
-    let totalCuotas = 0, totalPagos = 0;
+    let totalCuotas = 0, totalPagos = 0, totalRecibos = 0;
+
+    // Cada cobro a una familia sale con su recibo, numerado. A qué caja va cada medio de cobro:
+    const cajaDeMedio = new Map((await prisma.medioPago.findMany()).map((m) => [m.clave, m.caja_id]));
+    const cajaPorDefecto = (await prisma.caja.findFirst({ where: { activo: true }, orderBy: { id: "asc" } }))?.id;
+    if (!cajaPorDefecto) throw new Error("No hay cajas cargadas. Corré primero database/10_tesoreria.sql.");
+    let numeroDeRecibo = (await prisma.contador.findUnique({ where: { clave: "recibo" } }))?.valor ?? 0;
+    const codigoAlAzar = () => Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
 
     for (let atras = MESES_TEMPORADA; atras >= 0; atras--) {
         const p = periodo(atras);
@@ -609,8 +626,9 @@ async function main() {
         totalCuotas += await prisma.cuota.count({ where: { mes: p.mes, anio: p.anio, alumno_id: { in: alumnos.map((a) => a.id) } } });
 
         const tope = atras === 0 ? DIA : diasDelMes(p.anio, p.mes);
-        const pagos: { cuota_id: number; monto_abonado: number; metodo_pago: string; observaciones: string | null; registrado_por_id: number; creado_at: Date }[] = [];
+        const pagos: { cuota_id: number; monto_abonado: number; metodo_pago: string; observaciones: string | null; registrado_por_id: number; creado_at: Date; recibo_id: number }[] = [];
         const pagadas: number[] = [];
+        const cobros: { familiaId: number; paga: boolean; metodo: string; dia: number; cuando: Date; aCobrar: { id: number; monto: number }[] }[] = [];
 
         for (const familiaId of idsFamilias) {
             const suyas = cuotas.filter((c) => familiaDe.get(c.alumno_id) === familiaId);
@@ -622,20 +640,49 @@ async function main() {
             if (!paga && !parcial) continue;
 
             const metodo = elegir(METODOS);
-            const cuando = new Date(Date.UTC(p.anio, p.mes - 1, Math.max(1, Math.min(tope, entre(1, 18))), entre(13, 23), entre(0, 59)));
+            const dia = Math.max(1, Math.min(tope, entre(1, 18)));
+            const cuando = new Date(Date.UTC(p.anio, p.mes - 1, dia, entre(13, 23), entre(0, 59)));
             // Entrega a cuenta: la mitad de la primera cuota, en números redondos
-            const aCobrar = paga ? suyas : suyas.slice(0, 1);
-            for (const c of aCobrar) {
+            const aCobrar = (paga ? suyas : suyas.slice(0, 1)).map((c) => {
                 const total = Number(c.monto_final);
+                return { id: c.id, monto: paga ? total : Math.max(1000, Math.round(total / 2000) * 1000) };
+            });
+
+            cobros.push({ familiaId, paga, metodo, dia, cuando, aCobrar });
+        }
+
+        // Un recibo por cobro: junta todo lo que la familia pagó esa vez. Se numeran en el orden
+        // en que se cobraron, así el número de recibo crece con la fecha.
+        cobros.sort((a, b) => a.cuando.getTime() - b.cuando.getTime());
+        for (const cobro of cobros) {
+            const total = cobro.aCobrar.reduce((s, c) => s + c.monto, 0);
+            const recibo = await prisma.recibo.create({
+                data: {
+                    numero: ++numeroDeRecibo,
+                    familia_id: cobro.familiaId,
+                    fecha: fechaUTC(p.anio, p.mes, cobro.dia),
+                    total,
+                    codigo: codigoAlAzar(),
+                    observaciones: cobro.paga ? null : "Entrega a cuenta, completa la semana que viene",
+                    registrado_por_id: admin.id,
+                    creado_at: cobro.cuando,
+                    medios: { create: [{ medio: cobro.metodo, monto: total, caja_id: cajaDeMedio.get(cobro.metodo) ?? cajaPorDefecto }] },
+                },
+                select: { id: true },
+            });
+            totalRecibos++;
+
+            for (const c of cobro.aCobrar) {
                 pagos.push({
                     cuota_id: c.id,
-                    monto_abonado: paga ? total : Math.max(1000, Math.round(total / 2000) * 1000),
-                    metodo_pago: metodo,
-                    observaciones: paga ? null : "Entrega a cuenta, completa la semana que viene",
+                    monto_abonado: c.monto,
+                    metodo_pago: cobro.metodo,
+                    observaciones: null,
                     registrado_por_id: admin.id,
-                    creado_at: cuando,
+                    creado_at: cobro.cuando,
+                    recibo_id: recibo.id,
                 });
-                if (paga) pagadas.push(c.id);
+                if (cobro.paga) pagadas.push(c.id);
             }
         }
 
@@ -643,6 +690,9 @@ async function main() {
         await prisma.cuota.updateMany({ where: { id: { in: pagadas } }, data: { estado: "pagada" } });
         totalPagos += pagos.length;
     }
+
+    // El próximo recibo sigue la numeración
+    await prisma.contador.updateMany({ where: { clave: "recibo" }, data: { valor: numeroDeRecibo } });
 
     // Cada cobro entra a tesorería: la cuota social a su cuenta, cada actividad a la de su
     // disciplina (o a la cuenta general de cuotas). Es lo mismo que hace el sistema al cobrar.
@@ -710,7 +760,7 @@ async function main() {
     console.log(`
 ✅ Demo cargada:
    ${PROFESORES.length} profesores · ${DISCIPLINAS.length} disciplinas · ${GRUPOS.length} grupos · ${alumnos.length} alumnos en ${familias} familias · ${inscripciones.length} inscripciones
-   ${becadas.length} becas${familiaComision ? " y 1 familia de comisión directiva" : ""} · ${totalCuotas} cuotas (${MESES_TEMPORADA + 1} meses, ${conDescuento} con descuento) · ${totalPagos} pagos (${movimientos} entraron a tesorería)
+   ${becadas.length} becas${familiaComision ? " y 1 familia de comisión directiva" : ""} · ${totalCuotas} cuotas (${MESES_TEMPORADA + 1} meses, ${conDescuento} con descuento) · ${totalRecibos} recibos con ${totalPagos} pagos (${movimientos} movimientos de tesorería)
    ${asistencias.length} asistencias (5 semanas) · 3 novedades publicadas${accesoDemo}
 `);
 }

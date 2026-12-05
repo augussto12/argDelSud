@@ -7,7 +7,8 @@ import { parseId } from "../../shared/utils/parseId";
 import { handleError, HttpError } from "../../shared/utils/httpError";
 import { periodoActual } from "../../shared/utils/fechas";
 import { queryInt, queryString } from "../../shared/utils/parseQuery";
-import { registrarIngresoDeCuota, revertirIngresoDeCuota } from "../tesoreria/tesoreria.service";
+import { revertirIngresoDeCuota } from "../tesoreria/tesoreria.service";
+import { anularRecibo, cobrar } from "../cobros/cobros.service";
 
 const Decimal = Prisma.Decimal;
 type Decimal = Prisma.Decimal;
@@ -95,6 +96,7 @@ export const getCuotaById = async (req: AuthRequest, res: Response): Promise<voi
                     include: {
                         registrado_por: { select: { id: true, nombre: true } },
                         anulado_por: { select: { id: true, nombre: true } },
+                        recibo: { select: { id: true, numero: true } },
                     },
                     orderBy: { creado_at: "desc" },
                 },
@@ -141,58 +143,44 @@ export const anularCuota = async (req: AuthRequest, res: Response): Promise<void
 };
 
 // ─── Registrar pago ─────────────────────────────────────────
+// Cobrar una cuota suelta también sale con recibo: es un cobro a la familia con esa sola cuota.
+// (El cobro de varias cuotas juntas, con saldo a favor, está en /api/cobros.)
 
 export const registrarPago = async (req: AuthRequest, res: Response): Promise<void> => {
     try {
         const { cuota_id, monto_abonado, metodo_pago, observaciones } = req.body;
-        const monto = new Decimal(monto_abonado);
 
-        const resultado = await prisma.$transaction(async (tx) => {
-            // Bloquea la cuota: dos cajas cobrando la misma cuota a la vez no pueden duplicar el pago
-            await tx.$queryRaw`SELECT id FROM argentinos_del_sud.cuotas WHERE id = ${cuota_id} FOR UPDATE`;
+        const cuota = await prisma.cuota.findUnique({ where: { id: cuota_id }, select: { estado: true, alumno: { select: { familia_id: true } } } });
+        if (!cuota) throw new HttpError(404, "Cuota no encontrada.");
+        if (cuota.estado === "anulada") throw new HttpError(400, "No se puede pagar una cuota anulada.");
+        if (cuota.estado === "pagada") throw new HttpError(400, "Esta cuota ya está pagada.");
+        if (cuota.alumno.familia_id === null) throw new HttpError(409, "El socio todavía no tiene familia asignada. Reiniciá el backend para que se complete y volvé a intentar.");
 
-            const cuota = await tx.cuota.findUnique({
-                where: { id: cuota_id },
-                include: { pagos: { where: PAGO_VIGENTE } },
-            });
-
-            if (!cuota) throw new HttpError(404, "Cuota no encontrada.");
-            if (cuota.estado === "anulada") throw new HttpError(400, "No se puede pagar una cuota anulada.");
-            if (cuota.estado === "pagada") throw new HttpError(400, "Esta cuota ya está pagada.");
-
-            const saldo = cuota.monto_final.minus(sumarPagos(cuota.pagos));
-            if (monto.greaterThan(saldo)) {
-                throw new HttpError(400, `El monto supera el saldo pendiente de la cuota ($${saldo.toFixed(2)}).`);
-            }
-
-            const pago = await tx.pago.create({
-                data: {
-                    cuota_id,
-                    monto_abonado: monto,
-                    metodo_pago,
-                    observaciones: observaciones ?? null,
-                    registrado_por_id: req.user!.id,
-                },
-            });
-
-            // El cobro entra a tesorería en el mismo momento (misma transacción): no se carga dos veces
-            await registrarIngresoDeCuota(tx, pago, req.user!.id);
-
-            const cancelada = monto.equals(saldo);
-            if (cancelada) {
-                await tx.cuota.update({ where: { id: cuota_id }, data: { estado: "pagada" } });
-            }
-
-            return { pago, cancelada, saldoRestante: saldo.minus(monto) };
+        // Acá no se usa el saldo a favor ni se acepta pagar de más: eso se hace desde Cobrar
+        const { recibo_id } = await cobrar({
+            familiaId: cuota.alumno.familia_id,
+            cuotaIds: [cuota_id],
+            medios: [{ medio: metodo_pago, monto: monto_abonado }],
+            observaciones: observaciones ?? null,
+            usuarioId: req.user!.id,
+            usarSaldoAFavor: false,
+            permitirSobrante: false,
         });
 
-        await auditLog({ req, accion: 'registrar_pago', entidad: 'pago', entidad_id: resultado.pago.id, detalle: { cuota_id, monto_abonado, metodo_pago } });
+        const [pago, actual, recibo] = await Promise.all([
+            prisma.pago.findFirst({ where: { recibo_id, cuota_id }, orderBy: { id: "asc" } }),
+            prisma.cuota.findUnique({ where: { id: cuota_id }, select: { estado: true, monto_final: true, pagos: { where: PAGO_VIGENTE, select: { monto_abonado: true } } } }),
+            prisma.recibo.findUnique({ where: { id: recibo_id }, select: { id: true, numero: true } }),
+        ]);
+
+        await auditLog({ req, accion: 'registrar_pago', entidad: 'pago', entidad_id: pago?.id, detalle: { cuota_id, monto_abonado, metodo_pago, recibo: recibo?.numero } });
 
         res.status(201).json({
             ok: true,
-            data: resultado.pago,
-            cuotaPagada: resultado.cancelada,
-            saldoRestante: resultado.saldoRestante,
+            data: pago,
+            cuotaPagada: actual?.estado === "pagada",
+            saldoRestante: actual ? actual.monto_final.minus(sumarPagos(actual.pagos)) : null,
+            recibo,
         });
     } catch (err) {
         handleError(res, err, "Error registrando pago");
@@ -223,6 +211,7 @@ export const getPagos = async (req: AuthRequest, res: Response): Promise<void> =
                 },
                 registrado_por: { select: { id: true, nombre: true } },
                 anulado_por: { select: { id: true, nombre: true } },
+                recibo: { select: { id: true, numero: true } },
             },
         });
 
@@ -239,36 +228,39 @@ export const anularPago = async (req: AuthRequest, res: Response): Promise<void>
     try {
         const id = parseId(req.params.id);
 
-        const pagoAnulado = await prisma.$transaction(async (tx) => {
-            const pago = await tx.pago.findUnique({ where: { id } });
-            if (!pago) throw new HttpError(404, "Pago no encontrado.");
-            if (pago.anulado) throw new HttpError(400, "El pago ya está anulado.");
+        const pago = await prisma.pago.findUnique({ where: { id }, select: { id: true, anulado: true, recibo_id: true, recibo: { select: { numero: true } } } });
+        if (!pago) throw new HttpError(404, "Pago no encontrado.");
+        if (pago.anulado) throw new HttpError(400, "El pago ya está anulado.");
 
-            await tx.$queryRaw`SELECT id FROM argentinos_del_sud.cuotas WHERE id = ${pago.cuota_id} FOR UPDATE`;
-
-            const anulado = await tx.pago.update({
-                where: { id },
-                data: { anulado: true, anulado_at: new Date(), anulado_por_id: req.user!.id },
-            });
-
-            // Se revierte el ingreso que el pago había generado en tesorería
-            await revertirIngresoDeCuota(tx, id, req.user!.id);
-
-            const cuota = await tx.cuota.findUnique({ where: { id: pago.cuota_id }, include: { pagos: { where: PAGO_VIGENTE } } });
-            if (cuota && cuota.estado !== "anulada") {
-                const totalAbonado = sumarPagos(cuota.pagos);
-                const nuevoEstado = totalAbonado.greaterThanOrEqualTo(cuota.monto_final) ? "pagada" : "pendiente";
-                if (nuevoEstado !== cuota.estado) {
-                    await tx.cuota.update({ where: { id: cuota.id }, data: { estado: nuevoEstado } });
-                }
+        if (pago.recibo_id !== null) {
+            // Un pago es parte de un recibo: lo que se anula es el recibo. Desde acá se puede
+            // solo si el recibo era de esa única cuota; si cubre más, se anula entero desde la familia.
+            const otros = await prisma.pago.count({ where: { recibo_id: pago.recibo_id, anulado: false, id: { not: id } } });
+            if (otros > 0) {
+                throw new HttpError(400, `Este pago es parte del recibo N.º ${pago.recibo?.numero}, que cubre más cuotas. Anulá el recibo completo desde la ficha de la familia.`);
             }
+            await anularRecibo(pago.recibo_id, "Pago anulado desde el detalle de la cuota", req.user!.id);
+        } else {
+            // Un pago anterior a los recibos que todavía no recibió el suyo: se anula como antes
+            await prisma.$transaction(async (tx) => {
+                const actual = await tx.pago.findUnique({ where: { id } });
+                if (!actual || actual.anulado) throw new HttpError(400, "El pago ya está anulado.");
+                await tx.$queryRaw`SELECT id FROM argentinos_del_sud.cuotas WHERE id = ${actual.cuota_id} FOR UPDATE`;
+                await tx.pago.update({ where: { id }, data: { anulado: true, anulado_at: new Date(), anulado_por_id: req.user!.id } });
+                await revertirIngresoDeCuota(tx, id, req.user!.id);
+                const cuota = await tx.cuota.findUnique({ where: { id: actual.cuota_id }, include: { pagos: { where: PAGO_VIGENTE } } });
+                if (cuota && cuota.estado !== "anulada") {
+                    const nuevoEstado = sumarPagos(cuota.pagos).greaterThanOrEqualTo(cuota.monto_final) ? "pagada" : "pendiente";
+                    if (nuevoEstado !== cuota.estado) await tx.cuota.update({ where: { id: cuota.id }, data: { estado: nuevoEstado } });
+                }
+            });
+        }
 
-            return anulado;
-        });
+        const pagoAnulado = await prisma.pago.findUniqueOrThrow({ where: { id } });
 
         await auditLog({
             req, accion: 'anular_pago', entidad: 'pago', entidad_id: id,
-            detalle: { cuota_id: pagoAnulado.cuota_id, monto_abonado: pagoAnulado.monto_abonado.toString(), metodo_pago: pagoAnulado.metodo_pago },
+            detalle: { cuota_id: pagoAnulado.cuota_id, monto_abonado: pagoAnulado.monto_abonado.toString(), metodo_pago: pagoAnulado.metodo_pago, recibo: pago.recibo?.numero },
         });
 
         res.json({ ok: true, data: pagoAnulado, message: "Pago anulado." });
