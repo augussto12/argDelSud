@@ -1,6 +1,6 @@
 import {
   LayoutDashboard, Users, GraduationCap, Building2, ClipboardCheck, DollarSign, Award,
-  Shield, ScrollText, BarChart3, Smartphone, BookOpen, KeyRound, Wallet,
+  Shield, ScrollText, BarChart3, Smartphone, BookOpen, KeyRound, Wallet, Home,
 } from 'lucide-react';
 import type { User } from './types';
 import type { Alcance, Permiso } from './permisos';
@@ -29,6 +29,8 @@ export const SECCIONES: Seccion[] = [
   // Quien ve solo sus grupos trabaja desde "Mis cursos"; quien ve todo el club, desde "Talleres"
   { to: '/mis-cursos', label: 'Mis cursos', icon: BookOpen, permisos: ['actividades.ver'], alcance: 'asignados' },
   { to: '/alumnos', label: 'Alumnos', labelAsignado: 'Mis alumnos', icon: Users, permisos: ['socios.ver'] },
+  // La familia es el grupo que se cobra junto: responsables, socios y cuenta. No es para quien ve solo sus grupos.
+  { to: '/familias', label: 'Familias', icon: Home, permisos: ['socios.ver'], alcance: 'todo' },
   { to: '/profesores', label: 'Profesores', icon: GraduationCap, permisos: ['personal.ver'] },
   { to: '/talleres', label: 'Talleres', icon: Building2, permisos: ['actividades.ver'], alcance: 'todo' },
   { to: '/asistencia', label: 'Asistencia', labelAsignado: 'Pasar lista', icon: ClipboardCheck, permisos: ['asistencia.ver'] },

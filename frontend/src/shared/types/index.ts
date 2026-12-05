@@ -25,6 +25,9 @@ export interface Alumno {
   notas?: string;
   activo: boolean;
   inscripciones?: Inscripcion[];
+  /** La familia con la que se lo cobra */
+  familia_id?: number | null;
+  familia?: { id: number; nombre: string } | null;
 }
 
 export interface Profesor {

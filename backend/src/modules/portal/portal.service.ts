@@ -28,13 +28,14 @@ export function leerTokenDeCarnet(token: string): number | null {
 }
 
 // ─── Qué alumnos ve cada usuario del portal ─────────────────
+// El acceso es por familia: el usuario ve a todos los socios de la suya. Cuando se
+// inscribe un hermano, aparece solo, sin que nadie tenga que vincularlo.
 
 export async function idsDeAlumnosDelUsuario(usuarioId: number): Promise<number[]> {
-    const vinculos = await prisma.usuarioAlumno.findMany({
-        where: { usuario_id: usuarioId, activo: true },
-        select: { alumno_id: true },
-    });
-    return vinculos.map((v) => v.alumno_id);
+    const usuario = await prisma.usuario.findUnique({ where: { id: usuarioId }, select: { familia_id: true } });
+    if (!usuario?.familia_id) return [];
+    const socios = await prisma.alumno.findMany({ where: { familia_id: usuario.familia_id }, select: { id: true } });
+    return socios.map((a) => a.id);
 }
 
 // ─── Estado de cuenta ────────────────────────────────────────

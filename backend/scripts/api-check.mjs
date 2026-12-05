@@ -1,4 +1,4 @@
-// Chequeo de regresión de la API: ~195 pruebas sobre auth, permisos, alumnos, talleres,
+// Chequeo de regresión de la API: ~225 pruebas sobre auth, permisos, alumnos, familias, talleres,
 // cuotas, pagos, becas, asistencia, usuarios, métricas, vista del profesor, portal del socio,
 // tesorería y roles configurables.
 //
@@ -78,6 +78,7 @@ check('auditoría con paginación inválida no rompe', r.status === 200, `status
 r = await call('POST', '/alumnos', { nombre: 'Prueba', apellido: 'Uno', dni: '9' + uniq, fecha_nacimiento: '2012-05-10' });
 check('crear alumno', r.status === 201, `status ${r.status}`);
 const alumnoA = r.json.data;
+check('un alumno cargado sin elegir familia queda con una propia, con su apellido', alumnoA?.familia?.id > 0 && alumnoA.familia.nombre === 'Uno', `familia=${JSON.stringify(alumnoA?.familia)}`);
 r = await call('POST', '/alumnos', { nombre: 'Prueba', apellido: 'Dos', dni: '8' + uniq, fecha_nacimiento: '2012-05-10' });
 const alumnoB = r.json.data;
 
@@ -154,6 +155,9 @@ const beca = r.json.data;
 check('"aplicar a la cuota actual" realmente recalcula la cuota', r.json.cuotaActualizada === true, `cuotaActualizada=${r.json.cuotaActualizada}`);
 r = await call('GET', `/cuotas/${cuotaA.id}`);
 check('cuota quedó con 50% de descuento', Number(r.json.data.monto_final) === 5000, `monto_final=${r.json.data.monto_final}`);
+r = await call('GET', `/familias/${alumnoA.familia.id}`);
+check('la ficha de la familia muestra lo que debe', r.status === 200 && r.json.data.cuenta?.deuda === 5000 && r.json.data.cuenta.cuotasPendientes === 1 && r.json.data.cuenta.alDia === true && r.json.data.cuotas.length === 1,
+  `status ${r.status} cuenta=${JSON.stringify(r.json.data?.cuenta)}`);
 
 r = await call('POST', '/becas', { inscripcion_id: inscA.id, porcentaje_descuento: 10, fecha_inicio: `${anio}-12-31`, fecha_fin: `${anio}-01-01` });
 check('beca con fecha fin < inicio se rechaza', r.status === 400, `status ${r.status}`);
@@ -198,6 +202,107 @@ check('volver a agregar un día quitado lo reactiva', r.status === 200 && r.json
 r = await call('GET', '/cuotas/deudores');
 const negativos = (r.json.data || []).filter(d => d.mesesAtraso < 0);
 check('deudores sin meses de atraso negativos', r.status === 200 && negativos.length === 0);
+
+// ─── Familias ───
+// La familia es el grupo que se cobra junto. Al cargar un socio se elige una o se arma en el momento.
+const apellidoFam = 'Ñandú' + uniq;
+const dniResp = '30' + uniq;
+const telResp = '223' + uniq;
+r = await call('POST', '/alumnos', {
+  nombre: 'Santino', apellido: apellidoFam, dni: '3' + uniq, fecha_nacimiento: '2014-03-02',
+  familia_nueva: { direccion: 'Av. Colón 1234', responsable: { nombre: 'Laura Probe', dni: dniResp, telefono: '223 ' + uniq.slice(0, 3) + '-' + uniq.slice(3), email: 'LAURA' + uniq + '@Test.com', parentesco: 'Madre' } },
+});
+const hijo1 = r.json.data;
+check('crear alumno armando su familia en el mismo paso', r.status === 201 && hijo1?.familia?.nombre === apellidoFam, `status ${r.status} ${r.json.message || ''}`);
+const famProbe = hijo1?.familia?.id;
+
+r = await call('GET', `/familias/${famProbe}`);
+const respLaura = r.json.data?.responsables?.[0];
+check('la familia nace con su responsable titular, teléfono en dígitos y mail en minúsculas',
+  r.status === 200 && r.json.data.responsables.length === 1 && respLaura.es_titular === true && respLaura.telefono === telResp && respLaura.email === 'laura' + uniq + '@test.com' && r.json.data.direccion === 'Av. Colón 1234',
+  `resp=${JSON.stringify(respLaura)}`);
+
+r = await call('GET', `/familias/sugerir?apellido=Otro&dni=${dniResp}`);
+check('sugerencia por documento del responsable', r.status === 200 && r.json.data[0]?.id === famProbe && r.json.data[0].motivo === 'documento', `status ${r.status} ${JSON.stringify(r.json.data?.map(x => x.motivo))}`);
+r = await call('GET', `/familias/sugerir?telefono=${encodeURIComponent('0223 15 ' + uniq)}`);
+check('sugerencia por teléfono, aunque venga con 0 y 15', r.status === 200 && r.json.data[0]?.id === famProbe && r.json.data[0].motivo === 'telefono', `status ${r.status} ${JSON.stringify(r.json.data?.map(x => x.motivo))}`);
+r = await call('GET', `/familias/sugerir?apellido=${encodeURIComponent('nandu' + uniq)}`);
+check('sugerencia por apellido, sin distinguir acentos ni mayúsculas', r.status === 200 && r.json.data.length === 1 && r.json.data[0].id === famProbe && r.json.data[0].motivo === 'apellido' && r.json.data[0].socios.length === 1, `status ${r.status} n=${r.json.data?.length}`);
+r = await call('GET', `/familias/sugerir?apellido=${encodeURIComponent(apellidoFam)}&direccion=${encodeURIComponent('av. colon 1234')}`);
+check('apellido con el mismo domicilio pesa más que el apellido solo', r.status === 200 && r.json.data[0]?.motivo === 'domicilio', `motivo=${r.json.data?.[0]?.motivo}`);
+r = await call('GET', '/familias/sugerir?apellido=ApellidoQueNoExiste' + uniq);
+check('sin coincidencias no sugiere nada', r.status === 200 && r.json.data.length === 0, `n=${r.json.data?.length}`);
+
+r = await call('POST', '/alumnos', { nombre: 'Felipe', apellido: apellidoFam, dni: '2' + uniq, fecha_nacimiento: '2016-08-20', familia_id: famProbe });
+const hijo2 = r.json.data;
+check('cargar un hermano eligiendo la familia', r.status === 201 && hijo2?.familia?.id === famProbe, `status ${r.status} ${r.json.message || ''}`);
+r = await call('GET', `/familias?search=${encodeURIComponent(apellidoFam)}`);
+const famListada = (r.json.data || []).find(x => x.id === famProbe);
+check('el listado muestra a la familia con sus dos socios, su responsable y su cuenta', r.status === 200 && famListada?.socios.length === 2 && famListada.responsables.length === 1 && famListada.cuenta?.alDia === true && famListada.tieneAccesoPortal === false, `socios=${famListada?.socios?.length}`);
+r = await call('GET', `/familias?search=${dniResp}`);
+check('la familia se encuentra por el documento del responsable', r.status === 200 && (r.json.data || []).some(x => x.id === famProbe), `n=${r.json.data?.length}`);
+
+r = await call('POST', '/alumnos', { nombre: 'Doble', apellido: 'Familia', dni: '1' + uniq, fecha_nacimiento: '2015-01-01', familia_id: famProbe, familia_nueva: { direccion: 'x' } });
+check('elegir una familia y cargar otra a la vez se rechaza (400)', r.status === 400, `status ${r.status}`);
+r = await call('POST', '/alumnos', { nombre: 'Sin', apellido: 'Familia', dni: '1' + uniq, fecha_nacimiento: '2015-01-01', familia_id: 999999 });
+check('una familia que no existe se rechaza (400, no 500)', r.status === 400, `status ${r.status}`);
+
+r = await call('POST', '/alumnos', { nombre: 'Adulto', apellido: 'Solo' + uniq, dni: '1' + uniq, fecha_nacimiento: '1985-06-15', telefono: '2235550000' });
+const adulto = r.json.data;
+r = await call('GET', `/familias/${adulto?.familia?.id}`);
+check('un adulto que viene solo es una familia de uno y su propio responsable', r.status === 200 && r.json.data.socios.length === 1 && r.json.data.responsables.length === 1 && r.json.data.responsables[0].dni === '1' + uniq && r.json.data.responsables[0].es_titular === true, `resp=${JSON.stringify(r.json.data?.responsables)}`);
+const famAdulto = adulto?.familia?.id;
+
+// Responsables: siempre hay un titular, y uno solo
+r = await call('POST', `/familias/${famProbe}/responsables`, { nombre: 'Pedro Probe', telefono: '2234440000', parentesco: 'Padre', es_titular: true });
+const respPedro = r.json.data;
+check('agregar un segundo responsable y marcarlo titular', r.status === 201 && respPedro?.es_titular === true, `status ${r.status} ${r.json.message || ''}`);
+r = await call('GET', `/familias/${famProbe}`);
+check('el titular anterior deja de serlo: queda uno solo', r.json.data.responsables.filter(x => x.es_titular).length === 1 && r.json.data.responsables.find(x => x.id === respLaura.id).es_titular === false);
+r = await call('PUT', `/familias/${famProbe}/responsables/${respPedro.id}`, { activo: false });
+check('dar de baja al titular (baja lógica)', r.status === 200 && r.json.data.activo === false && r.json.data.es_titular === false, `status ${r.status}`);
+r = await call('GET', `/familias/${famProbe}`);
+check('al darlo de baja, el otro responsable pasa a ser el titular', r.json.data.responsables.find(x => x.id === respLaura.id).es_titular === true && r.json.data.responsables.some(x => x.id === respPedro.id && x.activo === false));
+r = await call('POST', `/familias/${famProbe}/responsables`, { nombre: 'X' });
+check('un responsable sin nombre válido se rechaza (400)', r.status === 400, `status ${r.status}`);
+r = await call('PUT', `/familias/${famAdulto}/responsables/${respLaura.id}`, { nombre: 'Otra familia' });
+check('no se edita un responsable desde una familia que no es la suya (404)', r.status === 404, `status ${r.status}`);
+
+// Cambiar a un socio de familia
+r = await call('PUT', `/familias/${famProbe}`, { activo: false });
+check('una familia con socios activos no se da de baja (400)', r.status === 400, `status ${r.status}`);
+r = await call('PUT', `/alumnos/${hijo2.id}`, { familia_id: famAdulto });
+check('pasar a un socio a otra familia', r.status === 200 && r.json.data.familia.id === famAdulto, `status ${r.status} ${r.json.message || ''}`);
+r = await call('GET', `/familias/${famProbe}`);
+check('la familia que dejó sigue activa mientras le quede alguien', r.json.data.activo === true && r.json.data.socios.length === 1);
+r = await call('PUT', `/alumnos/${hijo1.id}`, { familia_id: famAdulto });
+r = await call('GET', `/familias/${famProbe}`);
+check('una familia que se queda sin socios se da de baja sola, sin borrarse', r.status === 200 && r.json.data.activo === false && r.json.data.socios.length === 0 && r.json.data.responsables.length === 2, `activo=${r.json.data?.activo}`);
+r = await call('GET', `/familias/sugerir?dni=${dniResp}`);
+check('una familia dada de baja se sigue sugiriendo, marcada (para no duplicarla si vuelve un hermano)', r.status === 200 && r.json.data[0]?.id === famProbe && r.json.data[0].activo === false, `n=${r.json.data?.length}`);
+r = await call('PUT', `/alumnos/${hijo1.id}`, { familia_id: famProbe });
+r = await call('GET', `/familias/${famProbe}`);
+check('sumarle un socio a una familia dada de baja la reactiva', r.json.data.activo === true && r.json.data.socios.length === 1, `activo=${r.json.data?.activo}`);
+await call('DELETE', `/alumnos/${hijo1.id}`);
+r = await call('GET', `/familias/${famProbe}`);
+check('al dar de baja a su último socio activo, la familia pasa a inactiva', r.json.data.activo === false && r.json.data.socios.length === 1 && r.json.data.socios[0].activo === false, `activo=${r.json.data?.activo}`);
+r = await call('PUT', `/alumnos/${hijo1.id}`, { activo: true });
+r = await call('GET', `/familias/${famProbe}`);
+check('reactivar al socio reactiva a su familia', r.json.data.activo === true, `activo=${r.json.data?.activo}`);
+r = await call('PUT', `/familias/${famProbe}`, { nombre: 'Probe ' + uniq, notas: 'renombrada por la prueba' });
+check('renombrar una familia', r.status === 200 && r.json.data.nombre === 'Probe ' + uniq, `status ${r.status}`);
+r = await call('POST', '/familias', { nombre: 'Suelta ' + uniq, responsables: [{ nombre: 'Uno Suelto' }, { nombre: 'Dos Suelto', es_titular: true }] });
+const famSuelta = r.json.data;
+r = await call('GET', `/familias/${famSuelta?.id}`);
+check('crear una familia sola, con dos responsables y el titular elegido', r.status === 200 && r.json.data.responsables.length === 2 && r.json.data.responsables.find(x => x.es_titular)?.nombre === 'Dos Suelto', `status ${r.status}`);
+r = await call('GET', '/familias/abc');
+check('ID de familia inválido devuelve 400 (no 500)', r.status === 400, `status ${r.status}`);
+r = await call('GET', '/familias/999999');
+check('familia inexistente devuelve 404', r.status === 404, `status ${r.status}`);
+
+for (const a of [hijo1, hijo2, adulto]) if (a?.id) await call('DELETE', `/alumnos/${a.id}`);
+if (famSuelta?.id) await call('PUT', `/familias/${famSuelta.id}`, { activo: false });
+if (famProbe) await call('PUT', `/familias/${famProbe}`, { activo: false });
 
 // ─── Asistencia ───
 const hoyAR = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' }).format(new Date());
@@ -273,6 +378,10 @@ r = await call('GET', `/alumnos/${alumnoA.id}`, undefined, tkProfe);
 check('profesor NO abre la ficha de un alumno ajeno (404)', r.status === 404, `status ${r.status}`);
 r = await call('GET', '/profesores', undefined, tkProfe);
 check('profesor NO ve el legajo de los demás profesores', r.status === 403, `status ${r.status}`);
+r = await call('GET', '/familias', undefined, tkProfe);
+check('quien ve solo sus grupos NO ve familias (403)', r.status === 403, `status ${r.status}`);
+r = await call('GET', `/familias/${alumnoA.familia.id}`, undefined, tkProfe);
+check('ni abre la ficha de una familia (403)', r.status === 403, `status ${r.status}`);
 
 // Administración le asigna el taller: ahora es su curso
 r = await call('PUT', `/talleres/${taller.id}`, { profesor_id: usrProfe.profesor.id });
@@ -326,14 +435,17 @@ r = await call('GET', '/talleres', undefined, tkProfe);
 check('usuario desactivado pierde acceso con 401', r.status === 401, `status ${r.status}`);
 
 // ─── Portal del socio ───
-// Lo central acá es el aislamiento: un socio ve SOLO a sus alumnos y nada del sistema interno.
+// Lo central acá es el aislamiento: un socio ve SOLO a los socios de su familia y nada del sistema interno.
 const emailSocio = `socio${uniq}@test.com`;
-r = await call('POST', '/portal-admin/accesos', { nombre: 'Familia Probe', email: emailSocio, password: 'portal1', alumno_ids: [alumnoA.id] });
-check('crear acceso al portal vinculado a un alumno', r.status === 201 && r.json.data.alumnos.length === 1, `status ${r.status} ${r.json.message || ''}`);
+const famA = alumnoA.familia.id;
+r = await call('POST', '/portal-admin/accesos', { nombre: 'Familia Probe', email: emailSocio, password: 'portal1', familia_id: famA });
+check('crear acceso al portal para una familia', r.status === 201 && r.json.data.familia?.id === famA && r.json.data.alumnos.length === 1, `status ${r.status} ${r.json.message || ''}`);
 const acceso = r.json.data;
 
-r = await call('POST', '/portal-admin/accesos', { nombre: 'Sin alumnos', email: `vacio${uniq}@test.com`, password: 'portal1', alumno_ids: [] });
-check('un acceso sin alumnos se rechaza', r.status === 400, `status ${r.status}`);
+r = await call('POST', '/portal-admin/accesos', { nombre: 'Sin familia', email: `vacio${uniq}@test.com`, password: 'portal1' });
+check('un acceso sin familia se rechaza', r.status === 400, `status ${r.status}`);
+r = await call('POST', '/portal-admin/accesos', { nombre: 'Familia inexistente', email: `vacio${uniq}@test.com`, password: 'portal1', familia_id: 999999 });
+check('un acceso a una familia que no existe se rechaza (400, no 500)', r.status === 400, `status ${r.status}`);
 
 r = await call('POST', '/auth/login', { email: emailSocio, password: 'portal1' }, '');
 const tkSocio = r.json.token;
@@ -343,7 +455,7 @@ r = await call('GET', '/portal/resumen', undefined, tkSocio);
 check('el socio ve solo a su alumno', r.status === 200 && r.json.data.alumnos.length === 1 && r.json.data.alumnos[0].id === alumnoA.id, `alumnos=${JSON.stringify(r.json.data?.alumnos?.map(a => a.id))}`);
 const carnetToken = r.json.data?.alumnos?.[0]?.carnetToken;
 
-for (const ruta of ['/alumnos', '/profesores', '/talleres', '/mis-cursos', '/cuotas', '/cuotas/deudores', '/becas', '/usuarios', '/dashboard/stats', '/metricas', '/auditoria', `/asistencias/taller/${taller.id}?fecha=${hoyAR}`, '/portal-admin/accesos']) {
+for (const ruta of ['/alumnos', '/familias', `/familias/${famA}`, '/profesores', '/talleres', '/mis-cursos', '/cuotas', '/cuotas/deudores', '/becas', '/usuarios', '/dashboard/stats', '/metricas', '/auditoria', `/asistencias/taller/${taller.id}?fecha=${hoyAR}`, '/portal-admin/accesos']) {
   r = await call('GET', ruta, undefined, tkSocio);
   check(`socio NO puede leer ${ruta.split('?')[0]}`, r.status === 403, `status ${r.status}`);
 }
@@ -356,6 +468,18 @@ r = await call('GET', `/portal/alumnos/${alumnoC.id}/asistencia`, undefined, tkS
 check('socio NO ve la asistencia de un alumno ajeno (404)', r.status === 404, `status ${r.status}`);
 r = await call('GET', `/portal/alumnos/${alumnoA.id}/asistencia`, undefined, tkSocio);
 check('socio ve la asistencia de su alumno', r.status === 200 && r.json.data.length >= 1, `status ${r.status}`);
+
+// Se inscribe un hermano: aparece solo en el portal de la familia, sin tocar el acceso
+r = await call('POST', '/alumnos', { nombre: 'Hermano', apellido: 'Uno', dni: '2' + String(Number(uniq) + 1).padStart(7, '0'), fecha_nacimiento: '2015-04-04', familia_id: famA });
+const hermano = r.json.data;
+r = await call('GET', '/portal/resumen', undefined, tkSocio);
+check('un hermano nuevo aparece solo en el portal de la familia', hermano?.id > 0 && r.status === 200 && r.json.data.alumnos.length === 2 && r.json.data.alumnos.some(a => a.id === hermano.id), `alumnos=${JSON.stringify(r.json.data?.alumnos?.map(a => a.id))}`);
+r = await call('GET', `/familias/${famA}`);
+check('la ficha de la familia muestra su acceso al portal', r.status === 200 && r.json.data.accesos?.some(u => u.email === emailSocio), `accesos=${r.json.data?.accesos?.length}`);
+r = await call('PUT', `/alumnos/${hermano.id}`, { familia_id: alumnoC.familia.id });
+r = await call('GET', `/portal/alumnos/${hermano.id}/cuotas`, undefined, tkSocio);
+check('si el hermano pasa a otra familia, deja de verse al instante', r.status === 404, `status ${r.status}`);
+if (hermano?.id) await call('DELETE', `/alumnos/${hermano.id}`);
 
 r = await call('GET', '/portal/resumen');
 check('un usuario interno no entra al portal del socio', r.status === 403, `status ${r.status}`);
@@ -381,10 +505,10 @@ check('una novedad oculta deja de verse (y no se borra)', r.status === 200 && !r
 r = await call('GET', '/portal-admin/novedades');
 check('la novedad oculta sigue existiendo para administración', r.json.data.some(n => n.id === novedad.id && n.activo === false));
 
-r = await call('PUT', `/portal-admin/accesos/${acceso.id}`, { alumno_ids: [alumnoC.id] });
-check('cambiar los alumnos de un acceso', r.status === 200 && r.json.data.alumnos.length === 1 && r.json.data.alumnos[0].id === alumnoC.id, `status ${r.status}`);
+r = await call('PUT', `/portal-admin/accesos/${acceso.id}`, { familia_id: alumnoC.familia.id });
+check('cambiar la familia de un acceso', r.status === 200 && r.json.data.familia.id === alumnoC.familia.id && r.json.data.alumnos.some(a => a.id === alumnoC.id) && !r.json.data.alumnos.some(a => a.id === alumnoA.id), `status ${r.status}`);
 r = await call('GET', `/portal/alumnos/${alumnoA.id}/cuotas`, undefined, tkSocio);
-check('al quitarle un alumno, el socio deja de verlo al instante', r.status === 404, `status ${r.status}`);
+check('al cambiarle la familia, el socio deja de ver a la anterior al instante', r.status === 404, `status ${r.status}`);
 
 await call('PUT', `/portal-admin/accesos/${acceso.id}`, { activo: false });
 r = await call('GET', '/portal/resumen', undefined, tkSocio);

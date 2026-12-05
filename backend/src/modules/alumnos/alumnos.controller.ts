@@ -7,11 +7,23 @@ import { handleError } from "../../shared/utils/httpError";
 import { parseFecha } from "../../shared/utils/fechas";
 import { queryBool, queryString } from "../../shared/utils/parseQuery";
 import { esProfesor, filtroAlumnos, filtroInscripciones } from "../../shared/utils/alcanceProfesor";
+import {
+    crearFamilia, darDeBajaSiNoQuedaNadie, DatosResponsable, familiaParaSumarSocio, familiaPorDefecto,
+} from "../familias/familias.service";
 
 const ERRORES = {
     notFound: "Alumno no encontrado.",
     conflict: "Ya existe un alumno con ese DNI.",
 };
+
+/** La familia del socio, como se muestra al lado de su nombre. */
+const FAMILIA_BREVE = { select: { id: true, nombre: true } } as const;
+
+interface FamiliaNueva {
+    nombre?: string | null;
+    direccion?: string | null;
+    responsable?: DatosResponsable;
+}
 
 export const getAlumnos = async (req: AuthRequest, res: Response): Promise<void> => {
     try {
@@ -33,6 +45,7 @@ export const getAlumnos = async (req: AuthRequest, res: Response): Promise<void>
             where,
             orderBy: [{ apellido: "asc" }, { nombre: "asc" }],
             include: {
+                familia: FAMILIA_BREVE,
                 inscripciones: {
                     where: { activa: true, ...filtroInscripciones(req) },
                     include: { taller: { select: { id: true, nombre: true } } },
@@ -52,6 +65,7 @@ export const getAlumnoById = async (req: AuthRequest, res: Response): Promise<vo
         const alumno = await prisma.alumno.findFirst({
             where: { id, ...filtroAlumnos(req) },
             include: {
+                familia: FAMILIA_BREVE,
                 inscripciones: esProfesor(req)
                     // Un profesor no ve cuotas ni becas: solo en qué talleres suyos está el alumno
                     ? { where: filtroInscripciones(req), include: { taller: true } }
@@ -77,7 +91,10 @@ export const getAlumnoById = async (req: AuthRequest, res: Response): Promise<vo
 
 export const createAlumno = async (req: AuthRequest, res: Response): Promise<void> => {
     try {
-        const data = { ...req.body, fecha_nacimiento: parseFecha(req.body.fecha_nacimiento)! };
+        const { familia_id, familia_nueva, ...resto } = req.body as { familia_id?: number; familia_nueva?: FamiliaNueva } & Record<string, any>;
+        const data = { ...resto, fecha_nacimiento: parseFecha(resto.fecha_nacimiento)! } as Record<string, any> & {
+            nombre: string; apellido: string; dni: string; fecha_nacimiento: Date;
+        };
 
         const existing = await prisma.alumno.findUnique({ where: { dni: data.dni } });
         if (existing) {
@@ -90,8 +107,30 @@ export const createAlumno = async (req: AuthRequest, res: Response): Promise<voi
             return;
         }
 
-        const alumno = await prisma.alumno.create({ data });
-        await auditLog({ req, accion: 'crear', entidad: 'alumno', entidad_id: alumno.id, detalle: { nombre: alumno.nombre, apellido: alumno.apellido, dni: alumno.dni } });
+        // Todo socio pertenece a una familia: la elegida, la que se cargó en el formulario
+        // o, si no vino ninguna, una propia armada con los datos que haya.
+        const alumno = await prisma.$transaction(async (tx) => {
+            let familiaId = familia_id;
+            if (familiaId) {
+                await familiaParaSumarSocio(tx, familiaId);
+            } else {
+                const porDefecto = familiaPorDefecto(data);
+                const familia = await crearFamilia(tx, familia_nueva
+                    ? {
+                        nombre: familia_nueva.nombre || data.apellido,
+                        direccion: familia_nueva.direccion ?? data.direccion,
+                        responsables: familia_nueva.responsable ? [familia_nueva.responsable] : porDefecto.responsables,
+                    }
+                    : porDefecto);
+                familiaId = familia.id;
+            }
+            return tx.alumno.create({ data: { ...(data as any), familia_id: familiaId }, include: { familia: FAMILIA_BREVE } });
+        });
+
+        await auditLog({
+            req, accion: 'crear', entidad: 'alumno', entidad_id: alumno.id,
+            detalle: { nombre: alumno.nombre, apellido: alumno.apellido, dni: alumno.dni, familia_id: alumno.familia_id, familia_nueva: !familia_id },
+        });
         res.status(201).json({ ok: true, data: alumno });
     } catch (err) {
         handleError(res, err, "Error creando alumno", ERRORES);
@@ -101,15 +140,40 @@ export const createAlumno = async (req: AuthRequest, res: Response): Promise<voi
 export const updateAlumno = async (req: AuthRequest, res: Response): Promise<void> => {
     try {
         const id = parseId(req.params.id);
-        const data = { ...req.body };
+        const { familia_id, ...data } = req.body as { familia_id?: number } & Record<string, any>;
         if (data.fecha_nacimiento) data.fecha_nacimiento = parseFecha(data.fecha_nacimiento);
 
-        const alumno = await prisma.alumno.update({ where: { id }, data });
+        const previo = await prisma.alumno.findUnique({ where: { id }, select: { familia_id: true } });
+        if (!previo) {
+            res.status(404).json({ ok: false, message: ERRORES.notFound });
+            return;
+        }
+        const cambiaDeFamilia = familia_id !== undefined && familia_id !== previo.familia_id;
+
+        const alumno = await prisma.$transaction(async (tx) => {
+            if (cambiaDeFamilia) await familiaParaSumarSocio(tx, familia_id!);
+            const actualizado = await tx.alumno.update({
+                where: { id },
+                data: { ...data, ...(cambiaDeFamilia ? { familia_id } : {}) },
+                include: { familia: FAMILIA_BREVE },
+            });
+            // Sus cuotas y pagos quedan con él. La familia que deja, si quedó sin nadie, se da de baja sola.
+            if (cambiaDeFamilia && previo.familia_id) await darDeBajaSiNoQuedaNadie(tx, previo.familia_id);
+            if (actualizado.familia_id) {
+                // Reactivar a un socio reactiva a su familia; darlo de baja, si era el último, la da de baja
+                if (req.body.activo === true) await tx.familia.updateMany({ where: { id: actualizado.familia_id, activo: false }, data: { activo: true } });
+                if (req.body.activo === false) await darDeBajaSiNoQuedaNadie(tx, actualizado.familia_id);
+            }
+            return actualizado;
+        });
         // Si la edición lo desactiva, aplica la misma baja de inscripciones que el DELETE
         if (req.body.activo === false) await darDeBajaInscripciones(id);
 
         const accion = req.body.activo === true ? 'reactivar' : req.body.activo === false ? 'desactivar' : 'editar';
-        await auditLog({ req, accion, entidad: 'alumno', entidad_id: id, detalle: req.body });
+        await auditLog({
+            req, accion, entidad: 'alumno', entidad_id: id,
+            detalle: { ...req.body, ...(cambiaDeFamilia ? { familia_anterior: previo.familia_id } : {}) },
+        });
         res.json({ ok: true, data: alumno });
     } catch (err) {
         handleError(res, err, "Error actualizando alumno", ERRORES);
@@ -127,16 +191,21 @@ async function darDeBajaInscripciones(alumnoId: number): Promise<number> {
 /**
  * Baja lógica del alumno. También da de baja sus inscripciones activas: así libera
  * cupo, deja de aparecer en las listas de asistencia y no se le generan cuotas nuevas.
- * Las cuotas ya generadas (y su deuda) se conservan.
+ * Las cuotas ya generadas (y su deuda) se conservan. Si era el último socio activo de su
+ * familia, la familia pasa a "Inactivas" (con su deuda a la vista).
  */
 export const deleteAlumno = async (req: AuthRequest, res: Response): Promise<void> => {
     try {
         const id = parseId(req.params.id);
 
-        await prisma.alumno.update({ where: { id }, data: { activo: false } });
+        const familiaDadaDeBaja = await prisma.$transaction(async (tx) => {
+            const alumno = await tx.alumno.update({ where: { id }, data: { activo: false }, select: { familia_id: true } });
+            // Si era el último socio activo de su familia, la familia también queda dada de baja
+            return alumno.familia_id ? darDeBajaSiNoQuedaNadie(tx, alumno.familia_id) : false;
+        });
         const inscripcionesBaja = await darDeBajaInscripciones(id);
 
-        await auditLog({ req, accion: 'desactivar', entidad: 'alumno', entidad_id: id, detalle: { inscripciones_dadas_de_baja: inscripcionesBaja } });
+        await auditLog({ req, accion: 'desactivar', entidad: 'alumno', entidad_id: id, detalle: { inscripciones_dadas_de_baja: inscripcionesBaja, familia_dada_de_baja: familiaDadaDeBaja } });
         res.json({ ok: true, message: "Alumno desactivado.", data: { inscripcionesBaja } });
     } catch (err) {
         handleError(res, err, "Error desactivando alumno", ERRORES);

@@ -17,10 +17,17 @@ const SELECT_ACCESO = {
     email: true,
     activo: true,
     creado_at: true,
-    alumnosPortal: {
-        where: { activo: true },
-        select: { alumno: { select: { id: true, nombre: true, apellido: true, dni: true, activo: true } } },
-        orderBy: { alumno: { apellido: "asc" } },
+    // El acceso es por familia: ve a todos sus socios
+    familia: {
+        select: {
+            id: true,
+            nombre: true,
+            activo: true,
+            alumnos: {
+                select: { id: true, nombre: true, apellido: true, dni: true, activo: true },
+                orderBy: [{ apellido: "asc" }, { nombre: "asc" }],
+            },
+        },
     },
 } satisfies Prisma.UsuarioSelect;
 
@@ -32,7 +39,8 @@ const aAcceso = (u: AccesoRow) => ({
     email: u.email,
     activo: u.activo,
     creado_at: u.creado_at,
-    alumnos: u.alumnosPortal.map((v) => v.alumno),
+    familia: u.familia ? { id: u.familia.id, nombre: u.familia.nombre, activo: u.familia.activo } : null,
+    alumnos: u.familia?.alumnos ?? [],
 });
 
 async function idDelRolSocio(): Promise<number> {
@@ -49,24 +57,10 @@ async function verificarEmailLibre(email: string, exceptoId?: number): Promise<v
     if (existente) throw new HttpError(409, "Ya existe un usuario con ese email.");
 }
 
-async function verificarAlumnos(ids: number[]): Promise<void> {
-    const encontrados = await prisma.alumno.count({ where: { id: { in: ids } } });
-    if (encontrados !== ids.length) throw new HttpError(400, "Alguno de los alumnos seleccionados no existe.");
-}
-
-/** Deja vinculados exactamente `ids`. Baja lógica: los que salen se desactivan, no se borran. */
-async function sincronizarAlumnos(tx: Prisma.TransactionClient, usuarioId: number, ids: number[]): Promise<void> {
-    await tx.usuarioAlumno.updateMany({
-        where: { usuario_id: usuarioId, activo: true, alumno_id: { notIn: ids } },
-        data: { activo: false },
-    });
-    for (const alumno_id of ids) {
-        await tx.usuarioAlumno.upsert({
-            where: { usuario_id_alumno_id: { usuario_id: usuarioId, alumno_id } },
-            update: { activo: true },
-            create: { usuario_id: usuarioId, alumno_id },
-        });
-    }
+async function verificarFamilia(id: number): Promise<void> {
+    const familia = await prisma.familia.findUnique({ where: { id }, select: { activo: true } });
+    if (!familia) throw new HttpError(400, "La familia elegida no existe.");
+    if (!familia.activo) throw new HttpError(400, "La familia elegida está dada de baja.");
 }
 
 // ─── Accesos ─────────────────────────────────────────────────
@@ -80,7 +74,8 @@ export const getAccesos = async (req: AuthRequest, res: Response): Promise<void>
             where.OR = [
                 { nombre: { contains: search, mode: "insensitive" } },
                 { email: { contains: search, mode: "insensitive" } },
-                { alumnosPortal: { some: { activo: true, alumno: { OR: [
+                { familia: { nombre: { contains: search, mode: "insensitive" } } },
+                { familia: { alumnos: { some: { OR: [
                     { nombre: { contains: search, mode: "insensitive" } },
                     { apellido: { contains: search, mode: "insensitive" } },
                     { dni: { contains: search } },
@@ -102,21 +97,20 @@ export const getAccesos = async (req: AuthRequest, res: Response): Promise<void>
 
 export const crearAcceso = async (req: AuthRequest, res: Response): Promise<void> => {
     try {
-        const { nombre, email, password, alumno_ids } = req.body as { nombre: string; email: string; password: string; alumno_ids: number[] };
+        const { nombre, email, password, familia_id } = req.body as { nombre: string; email: string; password: string; familia_id: number };
 
         const rol_id = await idDelRolSocio();
         await verificarEmailLibre(email);
-        await verificarAlumnos(alumno_ids);
+        await verificarFamilia(familia_id);
 
         const hash = await bcrypt.hash(password, config.bcrypt.saltRounds);
 
-        const usuario = await prisma.$transaction(async (tx) => {
-            const creado = await tx.usuario.create({ data: { nombre, email, password: hash, rol_id } });
-            await sincronizarAlumnos(tx, creado.id, alumno_ids);
-            return tx.usuario.findUniqueOrThrow({ where: { id: creado.id }, select: SELECT_ACCESO });
+        const usuario = await prisma.usuario.create({
+            data: { nombre, email, password: hash, rol_id, familia_id },
+            select: SELECT_ACCESO,
         });
 
-        await auditLog({ req, accion: 'crear', entidad: 'acceso_portal', entidad_id: usuario.id, detalle: { nombre, email, alumnos: alumno_ids.length } });
+        await auditLog({ req, accion: 'crear', entidad: 'acceso_portal', entidad_id: usuario.id, detalle: { nombre, email, familia_id } });
 
         res.status(201).json({ ok: true, data: aAcceso(usuario) });
     } catch (err) {
@@ -127,28 +121,24 @@ export const crearAcceso = async (req: AuthRequest, res: Response): Promise<void
 export const editarAcceso = async (req: AuthRequest, res: Response): Promise<void> => {
     try {
         const id = parseId(req.params.id);
-        const { alumno_ids, password, ...resto } = req.body as { nombre?: string; email?: string; password?: string; alumno_ids?: number[]; activo?: boolean };
+        const { password, ...resto } = req.body as { nombre?: string; email?: string; password?: string; familia_id?: number; activo?: boolean };
 
         // Este endpoint solo toca usuarios del portal: nunca un usuario interno
         const actual = await prisma.usuario.findFirst({ where: { id, rol: { nombre: "socio" } }, select: { id: true, activo: true } });
         if (!actual) throw new HttpError(404, "Acceso no encontrado.");
 
         if (resto.email) await verificarEmailLibre(resto.email, id);
-        if (alumno_ids) await verificarAlumnos(alumno_ids);
+        if (resto.familia_id) await verificarFamilia(resto.familia_id);
 
-        const data: Prisma.UsuarioUpdateInput = { ...resto };
+        const data: Prisma.UsuarioUncheckedUpdateInput = { ...resto };
         if (password) data.password = await bcrypt.hash(password, config.bcrypt.saltRounds);
 
-        const usuario = await prisma.$transaction(async (tx) => {
-            await tx.usuario.update({ where: { id }, data });
-            if (alumno_ids) await sincronizarAlumnos(tx, id, alumno_ids);
-            return tx.usuario.findUniqueOrThrow({ where: { id }, select: SELECT_ACCESO });
-        });
+        const usuario = await prisma.usuario.update({ where: { id }, data, select: SELECT_ACCESO });
 
         const accion = resto.activo === true && !actual.activo ? 'reactivar' : resto.activo === false && actual.activo ? 'desactivar' : 'editar';
         await auditLog({
             req, accion, entidad: 'acceso_portal', entidad_id: id,
-            detalle: { nombre: usuario.nombre, email: usuario.email, alumnos: usuario.alumnosPortal.length, ...(password ? { cambio_password: true } : {}) },
+            detalle: { nombre: usuario.nombre, email: usuario.email, familia_id: usuario.familia?.id ?? null, ...(password ? { cambio_password: true } : {}) },
         });
 
         res.json({ ok: true, data: aAcceso(usuario) });

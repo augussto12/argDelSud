@@ -11,6 +11,7 @@ import ErrorBoundary from './shared/components/ErrorBoundary';
 const LoginPage = lazy(() => import('./modules/auth/LoginPage'));
 const DashboardPage = lazy(() => import('./modules/dashboard/DashboardPage'));
 const AlumnosPage = lazy(() => import('./modules/alumnos/AlumnosPage'));
+const FamiliasPage = lazy(() => import('./modules/familias/FamiliasPage'));
 const ProfesoresPage = lazy(() => import('./modules/profesores/ProfesoresPage'));
 const TalleresPage = lazy(() => import('./modules/talleres/TalleresPage'));
 const AsistenciaPage = lazy(() => import('./modules/asistencia/AsistenciaPage'));
@@ -145,6 +146,7 @@ export default function App() {
             <Route path="/" element={<Seccion to="/"><DashboardPage /></Seccion>} />
             <Route path="/mis-cursos" element={<Seccion to="/mis-cursos"><MisCursosPage /></Seccion>} />
             <Route path="/alumnos" element={<Seccion to="/alumnos"><AlumnosPage /></Seccion>} />
+            <Route path="/familias" element={<Seccion to="/familias"><FamiliasPage /></Seccion>} />
             <Route path="/profesores" element={<Seccion to="/profesores"><ProfesoresPage /></Seccion>} />
             <Route path="/talleres" element={<Seccion to="/talleres"><TalleresPage /></Seccion>} />
             <Route path="/asistencia" element={<Seccion to="/asistencia"><AsistenciaPage /></Seccion>} />

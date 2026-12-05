@@ -18,6 +18,7 @@ database/
 ├── 08_profesor_usuario.sql ← Vincula cada usuario profesor con su ficha (ve solo sus cursos)
 ├── 09_roles_permisos.sql ← Roles configurables: permisos de cada rol (pantalla "Roles y permisos")
 ├── 10_tesoreria.sql    ← Tesorería: cuentas, cajas, centros y movimientos
+├── 11_familias.sql     ← Familias y responsables: cada socio pertenece a una familia
 └── 99_drop_all.sql     ← ⚠️ Elimina todo (solo en dev)
 ```
 
@@ -34,9 +35,10 @@ psql -U user -d mydb -f database/08_profesor_usuario.sql
 psql -U user -d mydb -f database/03_seed.sql
 psql -U user -d mydb -f database/09_roles_permisos.sql
 psql -U user -d mydb -f database/10_tesoreria.sql
+psql -U user -d mydb -f database/11_familias.sql
 ```
 
-El **09** va después del seed: les carga los permisos a los roles que el seed crea. El **10** va después del 09.
+El **09** va después del seed: les carga los permisos a los roles que el seed crea. El **10** va después del 09 y el **11** después del 10.
 
 ### Actualizar una base que ya existe
 
@@ -49,9 +51,12 @@ psql -U user -d mydb -f database/07_portal_socio.sql
 psql -U user -d mydb -f database/08_profesor_usuario.sql
 psql -U user -d mydb -f database/09_roles_permisos.sql
 psql -U user -d mydb -f database/10_tesoreria.sql
+psql -U user -d mydb -f database/11_familias.sql
 ```
 
-- **06**, **08**, **09** y **10** son obligatorios: sin ellos el backend no arranca.
+- **06**, **08**, **09**, **10** y **11** son obligatorios: sin ellos el backend no arranca.
+- **11** crea las tablas de familias y responsables. Los datos los completa el backend la primera vez que arranca: arma una
+  familia para cada socio (junta a los que comparten apellido y teléfono del tutor) y pasa los accesos del portal a la familia.
 - **10** crea las tablas de tesorería y carga como ingresos los pagos de cuotas que ya existían.
 - **09** deja a los roles que ya existen con los mismos permisos que tenían: nadie nota diferencia al actualizar.
 - **07** habilita el Portal del Socio. Si no se corre, el resto del sistema funciona igual y el portal avisa que falta.
@@ -64,7 +69,7 @@ psql -U user -d mydb -f database/04_seed_demo.sql
 
 ### Cargar la demo completa para presentaciones (recomendado)
 
-Genera 60 alumnos, 8 talleres, 9 meses de cuotas y pagos y 5 semanas de asistencia,
+Genera 60 alumnos en 50 familias (diez con dos hermanos), 8 talleres, 9 meses de cuotas y pagos y 5 semanas de asistencia,
 todo con fechas relativas a hoy (el Dashboard y las Métricas se ven con datos reales).
 
 ```bash
@@ -76,11 +81,11 @@ npm run seed:demo -- --archivar=<nombre_db> --portal-password=<clave>   # ademá
 npm run seed:demo -- --solo-accesos --profesor-password=<clave>         # no toca datos: solo crea el usuario de un profesor de la demo
 ```
 
-`--archivar` es la opción para una base que ya se está usando: desactiva alumnos, profesores, talleres, inscripciones,
+`--archivar` es la opción para una base que ya se está usando: desactiva alumnos, familias, profesores, talleres, inscripciones,
 becas, accesos del portal y novedades, y anula las cuotas pendientes sin pagos. Los pagos, las cuotas cobradas,
 las asistencias y la auditoría quedan como están, y lo anterior se sigue viendo con el filtro **Inactivos**.
 
-Con `--portal-password` se crea el usuario `familia.demo@argdelsud.com` (con la clave que elijas) vinculado a dos hermanos,
+Con `--portal-password` se crea el usuario `familia.demo@argdelsud.com` (con la clave que elijas) de una familia con dos hermanos,
 para mostrar el Portal del Socio. Sin ese parámetro no se crea ningún usuario.
 
 Con `--profesor-password` se crea el usuario `carlos.gomez@argdelsud.com` (rol profesor), que es el profesor de dos

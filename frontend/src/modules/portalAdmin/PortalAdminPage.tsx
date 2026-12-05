@@ -9,9 +9,12 @@ import { showConfirm } from '../../shared/hooks/useConfirmStore';
 import { useDebounce } from '../../shared/hooks/useDebounce';
 import { getErrorMessage, getFieldErrors } from '../../shared/utils/apiError';
 import { fmtFechaDeTimestamp } from '../../shared/utils/format';
+import BuscadorDeFamilia from '../familias/components/BuscadorDeFamilia';
 
 interface AlumnoRef { id: number; nombre: string; apellido: string; dni: string; activo?: boolean }
-interface Acceso { id: number; nombre: string; email: string; activo: boolean; creado_at: string; alumnos: AlumnoRef[] }
+interface FamiliaRef { id: number; nombre: string }
+/** El acceso es por familia: quien entra ve a todos los socios de esa familia. */
+interface Acceso { id: number; nombre: string; email: string; activo: boolean; creado_at: string; familia: FamiliaRef | null; alumnos: AlumnoRef[] }
 interface Novedad { id: number; titulo: string; contenido: string; activo: boolean; creado_at: string; creado_por: { id: number; nombre: string } | null }
 
 type Tab = 'accesos' | 'novedades';
@@ -109,7 +112,7 @@ function Accesos() {
         <div className="bg-card border border-card rounded-xl flex flex-col items-center justify-center py-16 text-center px-4">
           <Users size={36} className="mb-3 text-secondary-300" />
           <p className={`font-medium ${error ? 'text-danger-500' : 'text-body'}`}>{error || (debounced.trim() ? 'No hay accesos que coincidan con la búsqueda' : 'Todavía no hay familias con acceso al portal')}</p>
-          {!error && !debounced.trim() && <p className="text-sm text-muted mt-1">Creá un acceso y vinculalo a uno o más alumnos.</p>}
+          {!error && !debounced.trim() && <p className="text-sm text-muted mt-1">Creá un acceso y elegí la familia: va a ver a todos sus socios.</p>}
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -118,14 +121,15 @@ function Accesos() {
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <p className="font-semibold text-heading truncate">{a.nombre}</p>
-                  <p className="text-xs text-muted truncate">{a.email}</p>
+                  <p className="text-xs text-muted truncate">{a.email}{a.familia && ` · Familia ${a.familia.nombre}`}</p>
                 </div>
                 <span className={`shrink-0 inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold ${a.activo ? 'bg-success-100 text-success-700' : 'chip'}`}>
                   {a.activo ? 'Activo' : 'Inactivo'}
                 </span>
               </div>
               <div className="flex flex-wrap gap-1.5 mt-3">
-                {a.alumnos.length === 0 && <span className="text-xs text-warning-600">Sin alumnos vinculados</span>}
+                {!a.familia && <span className="text-xs text-warning-600">Sin familia: editalo y elegí una</span>}
+                {a.familia && a.alumnos.length === 0 && <span className="text-xs text-warning-600">La familia no tiene socios</span>}
                 {a.alumnos.map(al => (
                   <span key={al.id} className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-accent-50 text-accent-600">{al.apellido}, {al.nombre}</span>
                 ))}
@@ -160,33 +164,10 @@ function AccesoForm({ acceso, onClose, onSaved }: { acceso: Acceso | null; onClo
   const [email, setEmail] = useState(acceso?.email ?? '');
   const [password, setPassword] = useState('');
   const [verPassword, setVerPassword] = useState(false);
-  const [alumnos, setAlumnos] = useState<AlumnoRef[]>(acceso?.alumnos ?? []);
-  const [buscar, setBuscar] = useState('');
-  const [resultados, setResultados] = useState<AlumnoRef[]>([]);
+  const [familia, setFamilia] = useState<FamiliaRef | null>(acceso?.familia ?? null);
+  const [socios, setSocios] = useState<string[]>(acceso?.alumnos.filter(a => a.activo !== false).map(a => a.nombre) ?? []);
   const [errores, setErrores] = useState<Record<string, string>>({});
   const [guardando, setGuardando] = useState(false);
-  const debounced = useDebounce(buscar, 300);
-
-  useEffect(() => {
-    const q = debounced.trim();
-    if (q.length < 2) return;
-    let cancelado = false;
-    api.get('/alumnos', { params: { search: q, activo: 'true' } })
-      .then(({ data }) => { if (!cancelado) setResultados((data.data ?? []).slice(0, 8)); })
-      .catch(() => { if (!cancelado) setResultados([]); });
-    return () => { cancelado = true; };
-  }, [debounced]);
-
-  const sugeridos = debounced.trim().length < 2 ? [] : resultados.filter(r => !alumnos.some(a => a.id === r.id));
-
-  const agregar = (a: AlumnoRef) => {
-    setAlumnos([...alumnos, a]);
-    setBuscar('');
-    setResultados([]);
-    // Atajo: si todavía no se escribió el nombre, proponer "Familia <apellido>"
-    if (!nombre.trim()) setNombre(`Familia ${a.apellido}`);
-    if (errores.alumno_ids) setErrores({ ...errores, alumno_ids: '' });
-  };
 
   const guardar = async () => {
     if (guardando) return;
@@ -195,13 +176,13 @@ function AccesoForm({ acceso, onClose, onSaved }: { acceso: Acceso | null; onClo
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) errs.email = 'Ingresá un email válido';
     if (!acceso && !password) errs.password = 'La contraseña es obligatoria';
     else if (password && password.length < 6) errs.password = 'Mínimo 6 caracteres';
-    if (alumnos.length === 0) errs.alumno_ids = 'Vinculá al menos un alumno';
+    if (!familia) errs.familia_id = 'Elegí la familia';
     setErrores(errs);
     if (Object.keys(errs).length > 0) return;
 
     setGuardando(true);
     try {
-      const payload: Record<string, unknown> = { nombre: nombre.trim(), email: email.trim(), alumno_ids: alumnos.map(a => a.id) };
+      const payload: Record<string, unknown> = { nombre: nombre.trim(), email: email.trim(), familia_id: familia!.id };
       if (password) payload.password = password;
       if (acceso) await api.put(`/portal-admin/accesos/${acceso.id}`, payload);
       else await api.post('/portal-admin/accesos', payload);
@@ -224,32 +205,27 @@ function AccesoForm({ acceso, onClose, onSaved }: { acceso: Acceso | null; onClo
       <form onSubmit={e => { e.preventDefault(); guardar(); }} noValidate>
         <div className="space-y-5">
           <div>
-            <span className={LABEL}>Alumnos que va a ver <span className="text-danger-500">*</span></span>
-            {alumnos.length > 0 && (
-              <div className="flex flex-wrap gap-1.5 mb-2">
-                {alumnos.map(a => (
-                  <span key={a.id} className="inline-flex items-center gap-1 pl-2.5 pr-1 py-1 rounded-full text-xs font-semibold bg-accent-50 text-accent-700">
-                    {a.apellido}, {a.nombre}
-                    <button type="button" onClick={() => setAlumnos(alumnos.filter(x => x.id !== a.id))} aria-label={`Quitar a ${a.nombre}`}
-                      className="p-0.5 rounded-full hover:bg-accent-100 cursor-pointer"><X size={12} /></button>
-                  </span>
-                ))}
+            <span className={LABEL}>Familia <span className="text-danger-500">*</span></span>
+            {familia ? (
+              <div className="flex items-start gap-3 px-3.5 py-3 rounded-xl border-2 border-accent-400">
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-semibold text-heading">Familia {familia.nombre}</p>
+                  <p className="text-xs text-body">{socios.length > 0 ? `Va a ver a ${socios.join(', ')}` : 'Todavía no tiene socios activos'}</p>
+                </div>
+                <button type="button" onClick={() => setFamilia(null)} aria-label="Elegir otra familia" title="Elegir otra"
+                  className="p-1 rounded-full hover-surface cursor-pointer text-muted"><X size={15} /></button>
               </div>
+            ) : (
+              <BuscadorDeFamilia id="acceso-buscar" error={Boolean(errores.familia_id)} onElegir={(f) => {
+                setFamilia({ id: f.id, nombre: f.nombre });
+                setSocios(f.socios.filter(x => x.activo).map(x => x.nombre));
+                // Atajo: si todavía no se escribió el nombre, proponer al titular o "Familia <apellido>"
+                if (!nombre.trim()) setNombre(f.responsables[0]?.nombre ?? `Familia ${f.nombre}`);
+                if (errores.familia_id) setErrores({ ...errores, familia_id: '' });
+              }} />
             )}
-            <input id="acceso-buscar" type="search" value={buscar} onChange={e => setBuscar(e.target.value)} autoComplete="off"
-              placeholder="Buscar alumno por nombre, apellido o DNI..." className={inputClass(errores.alumno_ids)} />
-            {sugeridos.length > 0 && (
-              <div className="mt-2 rounded-lg border border-card max-h-44 overflow-y-auto">
-                {sugeridos.map(r => (
-                  <button key={r.id} type="button" onClick={() => agregar(r)}
-                    className="w-full text-left px-3 py-2.5 text-sm border-b border-card last:border-b-0 hover-surface text-body cursor-pointer">
-                    {r.apellido}, {r.nombre} <span className="text-muted">· DNI {r.dni}</span>
-                  </button>
-                ))}
-              </div>
-            )}
-            {err('alumno_ids')}
-            <p className="mt-1.5 text-xs text-muted">Para hermanos, vinculá a todos en el mismo acceso: la familia entra una sola vez y elige a quién ver.</p>
+            {err('familia_id')}
+            <p className="mt-1.5 text-xs text-muted">El acceso es por familia: ve a todos sus socios, y si se inscribe un hermano le aparece solo.</p>
           </div>
           <div>
             <label htmlFor="acceso-nombre" className={LABEL}>Nombre de la familia o del adulto <span className="text-danger-500">*</span></label>

@@ -67,6 +67,9 @@ model Usuario {
   movimientos   Movimiento[] @relation("movimientos_registrados")
   alumnosPortal UsuarioAlumno[]
   novedades     Novedad[]
+  // Solo para el rol "socio": la familia que ve en el portal
+  familia_id    Int?
+  familia       Familia?     @relation(fields: [familia_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   rol         Rol          @relation(fields: [rol_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
   @@map("usuarios")
@@ -89,8 +92,13 @@ model Alumno {
   asistencias      Asistencia[]
   inscripciones    Inscripcion[]
   accesosPortal    UsuarioAlumno[]
+  // La familia con la que se lo cobra. Los campos de tutor de arriba son dato viejo:
+  // el contacto vive en la familia.
+  familia_id       Int?
+  familia          Familia?      @relation(fields: [familia_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
   @@index([activo], map: "idx_alumnos_activo")
+  @@index([familia_id], map: "idx_alumnos_familia")
   @@index([apellido], map: "idx_alumnos_apellido")
   @@index([nombre], map: "idx_alumnos_nombre")
   @@map("alumnos")
@@ -269,10 +277,54 @@ model AuditLog {
   @@schema("argentinos_del_sud")
 }
 
+// ─── Familias ───────────────────────────────────────────────
+// El grupo de socios que el club cobra junto. Ver database/11_familias.sql.
+// Baja lógica: una familia o un responsable se desactivan, no se borran.
+model Familia {
+  id           Int           @id @default(autoincrement())
+  // El apellido con el que el club la reconoce: en pantalla se ve "Familia Gómez"
+  nombre       String        @db.VarChar(120)
+  direccion    String?
+  notas        String?
+  activo       Boolean       @default(true)
+  creado_at    DateTime      @default(now()) @db.Timestamp(6)
+  responsables Responsable[]
+  alumnos      Alumno[]
+  usuarios     Usuario[]
+
+  @@index([nombre], map: "idx_familias_nombre")
+  @@index([activo], map: "idx_familias_activo")
+  @@map("familias")
+  @@schema("argentinos_del_sud")
+}
+
+// Los adultos de contacto y de pago de una familia. Uno es el titular.
+model Responsable {
+  id         Int      @id @default(autoincrement())
+  familia_id Int
+  nombre     String   @db.VarChar(200)
+  dni        String?  @db.VarChar(20)
+  // Solo dígitos
+  telefono   String?  @db.VarChar(20)
+  email      String?  @db.VarChar(100)
+  parentesco String?  @db.VarChar(40)
+  es_titular Boolean  @default(false)
+  activo     Boolean  @default(true)
+  creado_at  DateTime @default(now()) @db.Timestamp(6)
+  familia    Familia  @relation(fields: [familia_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([familia_id], map: "idx_responsables_familia")
+  @@index([dni], map: "idx_responsables_dni")
+  @@index([telefono], map: "idx_responsables_telefono")
+  @@map("responsables")
+  @@schema("argentinos_del_sud")
+}
+
 // ─── Portal del socio ───────────────────────────────────────
-// Un usuario con rol "socio" (madre, padre, tutor o socio adulto) ve en el portal
-// a los alumnos que tiene vinculados acá: es el grupo familiar en su forma mínima.
-// Baja lógica: quitar un vínculo lo desactiva, no lo borra.
+// Un usuario con rol "socio" (madre, padre, tutor o socio adulto) ve en el portal a los
+// socios de su familia (usuarios.familia_id).
+// DATO VIEJO: esta tabla era el vínculo usuario–alumno antes de que existieran las familias.
+// Ya no se usa; queda para no borrar nada (el backend pasa esos vínculos a familias al arrancar).
 model UsuarioAlumno {
   usuario_id Int
   alumno_id  Int

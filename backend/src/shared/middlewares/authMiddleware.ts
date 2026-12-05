@@ -132,6 +132,15 @@ export const requiereAlcanceAsignado = (req: AuthRequest, res: Response, next: N
 };
 
 /**
+ * Solo para quien ve todo el club (alcance "todo"). Se usa en lo que no tiene sentido
+ * acotar a "mis grupos", como las familias: teléfonos, domicilios y deuda.
+ */
+export const requiereAlcanceTodo = (req: AuthRequest, res: Response, next: NextFunction): void => {
+    if (!req.user || req.user.alcance !== "todo") return sinPermiso(res);
+    next();
+};
+
+/**
  * Exige un rol por nombre. Queda solo para los roles del sistema que no se arman con
  * permisos: el portal del socio (ROL_SOCIO). Para todo lo demás usar requierePermiso.
  */

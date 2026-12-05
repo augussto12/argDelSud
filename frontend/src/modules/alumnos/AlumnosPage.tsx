@@ -1,4 +1,5 @@
 import { useEffect, useState, useCallback } from 'react';
+import { Link } from 'react-router-dom';
 import api from '../../shared/api/client';
 import type { Alumno, ApiResponse } from '../../shared/types';
 import { Plus, Search, Pencil, Ban, Users, RotateCcw, ClipboardCheck, Phone } from 'lucide-react';
@@ -157,6 +158,9 @@ export default function AlumnosPage() {
                 <div className="flex gap-1 shrink-0">{acciones(a, 18)}</div>
               </div>
               {a.telefono && <p className="text-sm text-body flex items-center gap-1.5"><Phone size={13} className="text-muted" /> {a.telefono}</p>}
+              {!esProfesor && a.familia && (
+                <p className="text-sm text-body">Familia <Link to={`/familias?id=${a.familia.id}`} className="text-accent-500 font-medium">{a.familia.nombre}</Link></p>
+              )}
               {(a.inscripciones?.filter(i => i.activa).length ?? 0) > 0 && (
                 <div className="flex flex-wrap gap-1">
                   {a.inscripciones?.filter(i => i.activa).map(i => (
@@ -180,6 +184,7 @@ export default function AlumnosPage() {
                 <th className="text-left px-4 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Apellido</th>
                 <th className="text-left px-4 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Nombre</th>
                 <th className="text-left px-4 py-3 text-xs font-semibold uppercase tracking-wider text-muted">DNI</th>
+                {!esProfesor && <th className="text-left px-4 py-3 text-xs font-semibold uppercase tracking-wider text-muted hidden lg:table-cell">Familia</th>}
                 <th className="text-left px-4 py-3 text-xs font-semibold uppercase tracking-wider text-muted hidden lg:table-cell">Teléfono</th>
                 <th className="text-left px-4 py-3 text-xs font-semibold uppercase tracking-wider text-muted hidden lg:table-cell">Talleres</th>
                 <th className="text-right px-4 py-3 text-xs font-semibold uppercase tracking-wider text-muted">Acciones</th>
@@ -187,9 +192,9 @@ export default function AlumnosPage() {
             </thead>
             <tbody>
               {loading ? (
-                <TableLoader colSpan={6} text="Cargando alumnos..." />
+                <TableLoader colSpan={esProfesor ? 6 : 7} text="Cargando alumnos..." />
               ) : alumnos.length === 0 ? (
-                <tr><td colSpan={6} className="text-center py-16 text-muted">
+                <tr><td colSpan={esProfesor ? 6 : 7} className="text-center py-16 text-muted">
                   <Users size={32} className="inline-block mb-2 text-secondary-300" /><br />{vacio}
                 </td></tr>
               ) : (
@@ -200,6 +205,13 @@ export default function AlumnosPage() {
                     <td className="px-4 py-3">
                       <code className="chip text-xs px-2 py-0.5 rounded-md">{a.dni}</code>
                     </td>
+                    {!esProfesor && (
+                      <td className="px-4 py-3 hidden lg:table-cell">
+                        {a.familia
+                          ? <Link to={`/familias?id=${a.familia.id}`} className="text-accent-500 hover:text-accent-600 font-medium">{a.familia.nombre}</Link>
+                          : <span className="text-muted">—</span>}
+                      </td>
+                    )}
                     <td className="px-4 py-3 hidden lg:table-cell text-body">{a.telefono || a.telefono_tutor || '—'}</td>
                     <td className="px-4 py-3 hidden lg:table-cell">
                       <div className="flex flex-wrap gap-1">

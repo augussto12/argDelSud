@@ -28,6 +28,8 @@ import portalAdminRoutes from "./modules/portal/portalAdmin.routes";
 import misCursosRoutes from "./modules/misCursos/misCursos.routes";
 import rolRoutes from "./modules/roles/roles.routes";
 import tesoreriaRoutes from "./modules/tesoreria/tesoreria.routes";
+import familiaRoutes from "./modules/familias/familias.routes";
+import { completarFamilias } from "./modules/familias/familias.service";
 import { completarPerfilesDeProfesores } from "./modules/usuarios/perfilProfesor";
 
 const app = express();
@@ -81,6 +83,7 @@ app.use("/api/portal-admin", portalAdminRoutes); // accesos y novedades (adminis
 app.use("/api/mis-cursos", misCursosRoutes);       // lo que ve un profesor
 app.use("/api/roles", rolRoutes);                  // roles y permisos configurables
 app.use("/api/tesoreria", tesoreriaRoutes);        // cuentas, cajas, movimientos y flujo
+app.use("/api/familias", familiaRoutes);           // familias y responsables
 
 // 7. Rutas inexistentes y manejo global de errores
 app.use("/api", notFoundHandler);
@@ -105,7 +108,8 @@ process.on("SIGINT", async () => {
 /**
  * El backend necesita las columnas de baja lógica (database/06_baja_logica.sql), la
  * ficha de profesor de los usuarios (database/08_profesor_usuario.sql), los roles con
- * permisos (database/09_roles_permisos.sql) y las tablas de tesorería (database/10_tesoreria.sql).
+ * permisos (database/09_roles_permisos.sql), las tablas de tesorería (database/10_tesoreria.sql)
+ * y las familias (database/11_familias.sql).
  * Si faltan, es preferible no arrancar y decirlo claro en el log, antes que levantar
  * y que todo falle con un error genérico (sin usuarios.profesor_id no anda ni el login).
  */
@@ -122,7 +126,9 @@ async function verificarEsquema(): Promise<void> {
                 OR (table_name = 'usuarios' AND column_name = 'profesor_id')
                 OR (table_name = 'roles' AND column_name = 'alcance')
                 OR (table_name = 'rol_permisos' AND column_name = 'permiso')
-                OR (table_name = 'movimientos' AND column_name = 'revierte_id'))`;
+                OR (table_name = 'movimientos' AND column_name = 'revierte_id')
+                OR (table_name = 'alumnos' AND column_name = 'familia_id')
+                OR (table_name = 'responsables' AND column_name = 'es_titular'))`;
     } catch (err) {
         // Base caída o sin permisos de lectura del catálogo: no se bloquea el arranque por esto
         logger.warn({ err }, "No se pudo verificar el esquema de la base");
@@ -135,6 +141,7 @@ async function verificarEsquema(): Promise<void> {
         ...(hay("usuarios") ? [] : ["database/08_profesor_usuario.sql"]),
         ...(hay("roles") && hay("rol_permisos") ? [] : ["database/09_roles_permisos.sql"]),
         ...(hay("movimientos") ? [] : ["database/10_tesoreria.sql"]),
+        ...(hay("alumnos") && hay("responsables") ? [] : ["database/11_familias.sql"]),
     ];
 
     if (faltan.length > 0) {
@@ -145,12 +152,21 @@ async function verificarEsquema(): Promise<void> {
     }
 }
 
-/** Usuarios con rol profesor creados antes de que tuvieran ficha propia: se les completa al arrancar. */
+/**
+ * Datos que se completan solos al arrancar:
+ *  · usuarios con rol profesor creados antes de que tuvieran ficha propia;
+ *  · socios sin familia y accesos del portal que todavía apuntan a alumnos sueltos.
+ */
 async function completarDatos(): Promise<void> {
     try {
         await completarPerfilesDeProfesores();
     } catch (err) {
         logger.warn({ err }, "No se pudieron completar las fichas de los usuarios con rol profesor");
+    }
+    try {
+        await completarFamilias();
+    } catch (err) {
+        logger.warn({ err }, "No se pudieron completar las familias de los socios");
     }
 }
 
