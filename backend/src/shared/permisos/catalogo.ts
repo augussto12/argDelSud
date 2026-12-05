@@ -78,7 +78,8 @@ export const MODULOS = [
             { clave: "cuotas.ver", nivel: "ver", nombre: "Ver", descripcion: "Ver cuotas, pagos, deudores y la cuenta de cada alumno.", sensible: true, requiere: ["socios.ver", "actividades.ver"] },
             { clave: "cuotas.cobrar", nivel: "gestionar", nombre: "Cobrar", descripcion: "Registrar pagos de cuotas.", sensible: true },
             { clave: "cuotas.anular_cobro", nivel: "especial", nombre: "Anular un cobro", descripcion: "Anular un pago ya registrado.", sensible: true },
-            { clave: "cuotas.ajustar", nivel: "especial", nombre: "Generar y anular cuotas", descripcion: "Generar las cuotas del mes y anular una cuota.", sensible: true },
+            { clave: "cuotas.ajustar", nivel: "especial", nombre: "Generar y anular cuotas", descripcion: "Actualizar las cuotas del mes, recalcular las de una familia y anular una cuota.", sensible: true },
+            { clave: "cuotas.configurar", nivel: "especial", nombre: "Precios y reglas", descripcion: "Cambiar los precios, el vencimiento y los tipos de descuento con sus porcentajes.", sensible: true },
         ],
     },
     {

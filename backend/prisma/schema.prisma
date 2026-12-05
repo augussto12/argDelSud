@@ -67,6 +67,7 @@ model Usuario {
   movimientos   Movimiento[] @relation("movimientos_registrados")
   alumnosPortal UsuarioAlumno[]
   novedades     Novedad[]
+  descuentosOtorgados DescuentoAsignado[] @relation("descuentos_otorgados")
   // Solo para el rol "socio": la familia que ve en el portal
   familia_id    Int?
   familia       Familia?     @relation(fields: [familia_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
@@ -91,6 +92,8 @@ model Alumno {
   creado_at        DateTime      @default(now()) @db.Timestamp(6)
   asistencias      Asistencia[]
   inscripciones    Inscripcion[]
+  cuotas           Cuota[]
+  descuentos       DescuentoAsignado[]
   accesosPortal    UsuarioAlumno[]
   // La familia con la que se lo cobra. Los campos de tutor de arriba son dato viejo:
   // el contacto vive en la familia.
@@ -124,25 +127,94 @@ model Profesor {
   @@schema("argentinos_del_sud")
 }
 
+// Un taller es un GRUPO: lo que el socio cursa, con días, horarios, sede y lista.
+// Disciplina, nivel y categoría (año de nacimiento) son datos suyos. Ver database/12_actividades.sql.
 model Taller {
   id             Int           @id @default(autoincrement())
   nombre         String        @db.VarChar(100)
-  categoria      String        @db.VarChar(50)
-  precio_mensual Decimal       @db.Decimal(10, 2)
+  // DATO VIEJO: texto libre anterior a las disciplinas. No se usa.
+  categoria      String        @default("") @db.VarChar(50)
+  // DATO VIEJO: el precio se lee de la tabla `precios` (por disciplina, nivel o grupo).
+  precio_mensual Decimal       @default(0) @db.Decimal(10, 2)
   cupo_maximo    Int           @default(30)
   profesor_id    Int
   fecha_inicio   DateTime      @db.Date
-  fecha_fin      DateTime      @db.Date
+  // Vacía = el grupo sigue año tras año
+  fecha_fin      DateTime?     @db.Date
+  disciplina_id  Int?
+  nivel_id       Int?
+  // Categoría: año de nacimiento desde/hasta ("2012", o "2017 a 2018")
+  anio_desde     Int?
+  anio_hasta     Int?
+  sufijo         String?       @db.VarChar(30)
+  sede_id        Int?
+  // Acompaña a otro grupo de la misma disciplina (arqueros, preparación física): no genera otra cuota
+  complementario Boolean       @default(false)
   activo         Boolean       @default(true)
   creado_at      DateTime      @default(now()) @db.Timestamp(6)
   asistencias    Asistencia[]
   inscripciones  Inscripcion[]
   tallerDias     TallerDia[]
+  precios        Precio[]
   profesor       Profesor      @relation(fields: [profesor_id], references: [id], onUpdate: NoAction)
+  disciplina     Disciplina?   @relation(fields: [disciplina_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  nivel          Nivel?        @relation(fields: [nivel_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  sede           Sede?         @relation(fields: [sede_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
   @@index([activo], map: "idx_talleres_activo")
   @@index([profesor_id], map: "idx_talleres_profesor")
+  @@index([disciplina_id], map: "idx_talleres_disciplina")
+  @@index([nivel_id], map: "idx_talleres_nivel")
+  @@index([sede_id], map: "idx_talleres_sede")
   @@map("talleres")
+  @@schema("argentinos_del_sud")
+}
+
+// El deporte o la actividad. Sus cuotas pueden ir a una cuenta y a un centro propios de tesorería.
+model Disciplina {
+  id        Int      @id @default(autoincrement())
+  nombre    String   @unique @db.VarChar(80)
+  cuenta_id Int?
+  centro_id Int?
+  activo    Boolean  @default(true)
+  creado_at DateTime @default(now()) @db.Timestamp(6)
+  cuenta    Cuenta?  @relation(fields: [cuenta_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  centro    Centro?  @relation(fields: [centro_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  niveles   Nivel[]
+  talleres  Taller[]
+  precios   Precio[]
+
+  @@map("disciplinas")
+  @@schema("argentinos_del_sud")
+}
+
+// El escalón dentro de la disciplina: Liga, Preliga, Academia. Es opcional.
+model Nivel {
+  id            Int        @id @default(autoincrement())
+  disciplina_id Int
+  nombre        String     @db.VarChar(60)
+  orden         Int        @default(0)
+  activo        Boolean    @default(true)
+  creado_at     DateTime   @default(now()) @db.Timestamp(6)
+  disciplina    Disciplina @relation(fields: [disciplina_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  talleres      Taller[]
+  precios       Precio[]
+
+  @@unique([disciplina_id, nombre])
+  @@index([disciplina_id], map: "idx_niveles_disciplina")
+  @@map("niveles")
+  @@schema("argentinos_del_sud")
+}
+
+model Sede {
+  id        Int      @id @default(autoincrement())
+  nombre    String   @unique @db.VarChar(80)
+  direccion String?
+  activo    Boolean  @default(true)
+  creado_at DateTime @default(now()) @db.Timestamp(6)
+  talleres  Taller[]
+
+  @@map("sedes")
   @@schema("argentinos_del_sud")
 }
 
@@ -169,6 +241,7 @@ model Inscripcion {
   activa            Boolean  @default(true)
   becas             Beca[]
   cuotas            Cuota[]
+  descuentos        DescuentoAsignado[]
   alumno            Alumno   @relation(fields: [alumno_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
   taller            Taller   @relation(fields: [taller_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
 
@@ -180,6 +253,8 @@ model Inscripcion {
   @@schema("argentinos_del_sud")
 }
 
+// DATO VIEJO: las becas pasaron a `descuentos_asignados` (database/14_descuentos.sql).
+// La tabla queda para no borrar nada; el sistema ya no la lee ni la escribe.
 model Beca {
   id                   Int         @id @default(autoincrement())
   inscripcion_id       Int
@@ -197,24 +272,151 @@ model Beca {
   @@schema("argentinos_del_sud")
 }
 
+// Lo que el club espera cobrar. Cuelga del socio y tiene un concepto: "social", "actividad",
+// "combi" u "otro". Solo la de actividad tiene inscripción. Ver database/13_cuotas_conceptos.sql.
+// Una cuota por concepto y mes: actividad por inscripción (el @@unique de abajo); social y
+// combi por socio (índices únicos parciales en la base).
 model Cuota {
-  id                 Int         @id @default(autoincrement())
-  inscripcion_id     Int
+  id                 Int          @id @default(autoincrement())
+  alumno_id          Int
+  concepto           String       @default("actividad") @db.VarChar(20)
+  inscripcion_id     Int?
   mes                Int
   anio               Int
-  monto_original     Decimal     @db.Decimal(10, 2)
-  descuento_aplicado Decimal     @default(0) @db.Decimal(10, 2)
-  monto_final        Decimal     @db.Decimal(10, 2)
-  estado             String      @default("pendiente") @db.VarChar(20)
-  creado_at          DateTime    @default(now()) @db.Timestamp(6)
-  inscripcion        Inscripcion @relation(fields: [inscripcion_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  // Lo que se muestra: "Cuota social", "Fútbol · Liga 2012"
+  descripcion        String?
+  vencimiento        DateTime     @db.Date
+  monto_original     Decimal      @db.Decimal(10, 2)
+  descuento_aplicado Decimal      @default(0) @db.Decimal(10, 2)
+  monto_final        Decimal      @db.Decimal(10, 2)
+  tipo_descuento_id  Int?
+  // La frase que explica el descuento: "Hermano 50 %. Paga completo: Santino"
+  descuento_detalle  String?
+  estado             String       @default("pendiente") @db.VarChar(20)
+  creado_at          DateTime     @default(now()) @db.Timestamp(6)
+  alumno             Alumno       @relation(fields: [alumno_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  inscripcion        Inscripcion? @relation(fields: [inscripcion_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  tipoDescuento      TipoDescuento? @relation(fields: [tipo_descuento_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   pagos              Pago[]
 
   @@unique([inscripcion_id, mes, anio])
   @@index([estado], map: "idx_cuotas_estado")
   @@index([inscripcion_id], map: "idx_cuotas_inscripcion")
+  @@index([alumno_id], map: "idx_cuotas_alumno")
   @@index([anio, mes], map: "idx_cuotas_periodo")
   @@map("cuotas")
+  @@schema("argentinos_del_sud")
+}
+
+// ─── Precios, descuentos y configuración de cuotas ──────────
+// Ver database/13_cuotas_conceptos.sql y database/14_descuentos.sql.
+
+// Historial de precios. Un precio de actividad se define para una disciplina, un nivel o un
+// grupo (uno solo de los tres); la fila sin destino y con concepto "social" es la cuota social.
+// Rige desde `vigente_desde` (siempre un día 1) hasta que haya otro más nuevo.
+model Precio {
+  id            Int         @id @default(autoincrement())
+  concepto      String      @db.VarChar(20)
+  disciplina_id Int?
+  nivel_id      Int?
+  taller_id     Int?
+  monto         Decimal     @db.Decimal(10, 2)
+  vigente_desde DateTime    @db.Date
+  activo        Boolean     @default(true)
+  creado_por_id Int?
+  creado_at     DateTime    @default(now()) @db.Timestamp(6)
+  disciplina    Disciplina? @relation(fields: [disciplina_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  nivel         Nivel?      @relation(fields: [nivel_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  taller        Taller?     @relation(fields: [taller_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@map("precios")
+  @@schema("argentinos_del_sud")
+}
+
+// Opciones del club. Una sola fila (id = 1).
+model Configuracion {
+  id                        Int       @id @default(1)
+  dia_vencimiento           Int       @default(10)
+  // "mayor" | "encadenar" | "sumar"
+  combinacion               String    @default("mayor") @db.VarChar(12)
+  redondeo                  Int       @default(1)
+  // "mayor_cuota" | "mas_antiguo" | "mayor_edad"
+  hermano_paga_completo     String    @default("mayor_cuota") @db.VarChar(15)
+  // "socio" | "familia"
+  social_por                String    @default("socio") @db.VarChar(10)
+  mostrar_social_familias   Boolean   @default(false)
+  alta_dia_corte            Int?
+  alta_porcentaje           Decimal   @default(100) @db.Decimal(5, 2)
+  generacion_automatica     Boolean   @default(true)
+  ultima_generacion         DateTime? @db.Timestamp(6)
+  ultima_generacion_resumen Json?
+  actualizado_at            DateTime  @default(now()) @db.Timestamp(6)
+  actualizado_por_id        Int?
+
+  @@map("configuracion")
+  @@schema("argentinos_del_sud")
+}
+
+// Catálogo de descuentos. Clase: "regla_hermano" y "regla_segunda_actividad" (automáticos),
+// "condicion" (se asigna, el porcentaje es el del tipo) o "beca" (se asigna, porcentaje libre).
+model TipoDescuento {
+  id             Int                 @id @default(autoincrement())
+  nombre         String              @unique @db.VarChar(80)
+  clase          String              @db.VarChar(30)
+  porcentaje     Decimal?            @db.Decimal(5, 2)
+  alcanza_social Boolean             @default(false)
+  activo         Boolean             @default(true)
+  creado_at      DateTime            @default(now()) @db.Timestamp(6)
+  escalas        DescuentoEscala[]
+  asignados      DescuentoAsignado[]
+  cuotas         Cuota[]
+
+  @@map("tipos_descuento")
+  @@schema("argentinos_del_sud")
+}
+
+// En una regla, el porcentaje desde cierta posición (tercer hermano en adelante).
+model DescuentoEscala {
+  id                Int           @id @default(autoincrement())
+  tipo_descuento_id Int
+  posicion_desde    Int
+  porcentaje        Decimal       @db.Decimal(5, 2)
+  activo            Boolean       @default(true)
+  tipo              TipoDescuento @relation(fields: [tipo_descuento_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([tipo_descuento_id, posicion_desde])
+  @@map("descuento_escalas")
+  @@schema("argentinos_del_sud")
+}
+
+// Una condición o una beca vigente. Apunta a una sola cosa: familia, socio o inscripción.
+model DescuentoAsignado {
+  id                Int           @id @default(autoincrement())
+  tipo_descuento_id Int
+  familia_id        Int?
+  alumno_id         Int?
+  inscripcion_id    Int?
+  porcentaje        Decimal?      @db.Decimal(5, 2)
+  // Lo que paga por esa actividad en lugar del precio (solo en una inscripción)
+  monto_fijo        Decimal?      @db.Decimal(10, 2)
+  motivo            String?
+  fecha_inicio      DateTime      @db.Date
+  fecha_fin         DateTime      @db.Date
+  activo            Boolean       @default(true)
+  creado_por_id     Int?
+  creado_at         DateTime      @default(now()) @db.Timestamp(6)
+  // De qué beca vieja viene (solo las copiadas por database/14_descuentos.sql)
+  beca_id           Int?          @unique
+  tipo              TipoDescuento @relation(fields: [tipo_descuento_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  familia           Familia?      @relation(fields: [familia_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  alumno            Alumno?       @relation(fields: [alumno_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  inscripcion       Inscripcion?  @relation(fields: [inscripcion_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  creado_por        Usuario?      @relation("descuentos_otorgados", fields: [creado_por_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([familia_id], map: "idx_descuentos_familia")
+  @@index([alumno_id], map: "idx_descuentos_alumno")
+  @@index([inscripcion_id], map: "idx_descuentos_inscripcion")
+  @@map("descuentos_asignados")
   @@schema("argentinos_del_sud")
 }
 
@@ -291,6 +493,7 @@ model Familia {
   responsables Responsable[]
   alumnos      Alumno[]
   usuarios     Usuario[]
+  descuentos   DescuentoAsignado[]
 
   @@index([nombre], map: "idx_familias_nombre")
   @@index([activo], map: "idx_familias_activo")
@@ -389,6 +592,7 @@ model Cuenta {
   padre       Cuenta?      @relation("subcuentas", fields: [padre_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   hijas       Cuenta[]     @relation("subcuentas")
   movimientos Movimiento[]
+  disciplinas Disciplina[]
 
   @@unique([tipo, nombre])
   @@map("cuentas")
@@ -402,6 +606,7 @@ model Centro {
   activo      Boolean      @default(true)
   creado_at   DateTime     @default(now()) @db.Timestamp(6)
   movimientos Movimiento[]
+  disciplinas Disciplina[]
 
   @@map("centros")
   @@schema("argentinos_del_sud")

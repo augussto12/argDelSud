@@ -1,7 +1,7 @@
 import { Prisma } from "@prisma/client";
 import prisma from "../../prismaClient";
 import { HttpError } from "../../shared/utils/httpError";
-import { hoyFecha, periodoActual } from "../../shared/utils/fechas";
+import { hoyFecha } from "../../shared/utils/fechas";
 import logger from "../../shared/utils/logger";
 
 // La familia es el grupo de socios que el club cobra junto (ver database/11_familias.sql).
@@ -261,7 +261,7 @@ export async function sugerirFamilias(pistas: Pistas) {
 export interface CuentaDeFamilia {
     deuda: number;
     cuotasPendientes: number;
-    /** Pendientes de meses anteriores al actual: son las que cuentan como atraso */
+    /** Pendientes con el vencimiento ya pasado: son las que cuentan como atraso */
     cuotasVencidas: number;
     alDia: boolean;
 }
@@ -274,17 +274,16 @@ export const CUENTA_SIN_DEUDA: CuentaDeFamilia = { deuda: 0, cuotasPendientes: 0
  */
 export async function cuentaPorFamilia(familiaIds?: number[]): Promise<Map<number, CuentaDeFamilia>> {
     if (familiaIds && familiaIds.length === 0) return new Map();
-    const { mes, anio } = periodoActual();
+    const hoy = hoyFecha();
     const filtro = familiaIds ? Prisma.sql`AND a.familia_id IN (${Prisma.join(familiaIds)})` : Prisma.empty;
 
     const filas = await prisma.$queryRaw<{ familia_id: number; deuda: Prisma.Decimal; pendientes: bigint; vencidas: bigint }[]>`
         SELECT a.familia_id,
                SUM(c.monto_final - COALESCE(p.abonado, 0)) AS deuda,
                COUNT(*) AS pendientes,
-               COUNT(*) FILTER (WHERE c.anio < ${anio} OR (c.anio = ${anio} AND c.mes < ${mes})) AS vencidas
+               COUNT(*) FILTER (WHERE c.vencimiento < ${hoy}::date) AS vencidas
           FROM argentinos_del_sud.cuotas c
-          JOIN argentinos_del_sud.inscripciones i ON i.id = c.inscripcion_id
-          JOIN argentinos_del_sud.alumnos a ON a.id = i.alumno_id
+          JOIN argentinos_del_sud.alumnos a ON a.id = c.alumno_id
           LEFT JOIN (SELECT cuota_id, SUM(monto_abonado) AS abonado
                        FROM argentinos_del_sud.pagos
                       WHERE NOT anulado

@@ -5,6 +5,7 @@ import { auditLog } from "../../shared/utils/auditLog";
 import { parseId } from "../../shared/utils/parseId";
 import { handleError } from "../../shared/utils/httpError";
 import { parseFecha } from "../../shared/utils/fechas";
+import { generarCuotasDelSocio } from "../cuotas/generacion.service";
 import { queryBool, queryString } from "../../shared/utils/parseQuery";
 import { esProfesor, filtroAlumnos, filtroInscripciones } from "../../shared/utils/alcanceProfesor";
 import {
@@ -73,7 +74,10 @@ export const getAlumnoById = async (req: AuthRequest, res: Response): Promise<vo
                         include: {
                             taller: true,
                             cuotas: { orderBy: [{ anio: "desc" }, { mes: "desc" }], take: 12 },
-                            becas: { where: { activa: true } },
+                            descuentos: {
+                                where: { activo: true },
+                                select: { id: true, porcentaje: true, monto_fijo: true, motivo: true, fecha_inicio: true, fecha_fin: true, tipo: { select: { nombre: true } } },
+                            },
                         },
                     },
             },
@@ -131,6 +135,8 @@ export const createAlumno = async (req: AuthRequest, res: Response): Promise<voi
             req, accion: 'crear', entidad: 'alumno', entidad_id: alumno.id,
             detalle: { nombre: alumno.nombre, apellido: alumno.apellido, dni: alumno.dni, familia_id: alumno.familia_id, familia_nueva: !familia_id },
         });
+        // Si el club cobra cuota social, la de este mes nace con el alta
+        await generarCuotasDelSocio(alumno.id);
         res.status(201).json({ ok: true, data: alumno });
     } catch (err) {
         handleError(res, err, "Error creando alumno", ERRORES);

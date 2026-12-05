@@ -127,29 +127,28 @@ export const getFamiliaById = async (req: AuthRequest, res: Response): Promise<v
             const [cuentas, cuotas] = await Promise.all([
                 cuentaPorFamilia([id]),
                 prisma.cuota.findMany({
-                    where: { inscripcion: { alumno: { familia_id: id } }, estado: { not: "anulada" } },
-                    orderBy: [{ anio: "desc" }, { mes: "desc" }, { id: "asc" }],
-                    take: 120,
+                    where: { alumno: { familia_id: id }, estado: { not: "anulada" } },
+                    // Dentro del mes: por socio, y primero la cuota social
+                    orderBy: [{ anio: "desc" }, { mes: "desc" }, { alumno_id: "asc" }, { concepto: "desc" }, { id: "asc" }],
+                    take: 240,
                     select: {
-                        id: true, mes: true, anio: true, estado: true,
-                        monto_original: true, descuento_aplicado: true, monto_final: true,
-                        inscripcion: { select: {
-                            alumno: { select: { id: true, nombre: true, apellido: true } },
-                            taller: { select: { id: true, nombre: true } },
-                        } },
+                        id: true, mes: true, anio: true, estado: true, concepto: true, descripcion: true, vencimiento: true,
+                        monto_original: true, descuento_aplicado: true, monto_final: true, descuento_detalle: true,
+                        alumno: { select: { id: true, nombre: true, apellido: true } },
+                        inscripcion: { select: { taller: { select: { id: true, nombre: true } } } },
                         pagos: { where: { anulado: false }, select: { monto_abonado: true } },
                     },
                 }),
             ]);
 
             data.cuenta = cuentas.get(id) ?? CUENTA_SIN_DEUDA;
-            data.cuotas = cuotas.map(({ inscripcion, pagos, ...c }) => {
+            data.cuotas = cuotas.map(({ inscripcion, pagos, descripcion, ...c }) => {
                 const abonado = pagos.reduce((s, p) => s + Number(p.monto_abonado), 0);
                 const saldo = c.estado === "pendiente" ? Math.max(0, Number(c.monto_final) - abonado) : 0;
                 return {
                     ...c,
-                    alumno: inscripcion.alumno,
-                    taller: inscripcion.taller,
+                    descripcion: descripcion ?? inscripcion?.taller.nombre ?? "Cuota",
+                    taller: inscripcion?.taller ?? null,
                     abonado: Math.round(abonado * 100) / 100,
                     saldo: Math.round(saldo * 100) / 100,
                 };

@@ -32,7 +32,7 @@ export default function PagoModal({ cuota, loading, onClose, onSubmit }: Props) 
     <Modal open onClose={onClose} title="Registrar Pago" maxWidth="max-w-md">
       <form onSubmit={e => { e.preventDefault(); if (!error && form.monto_abonado && !loading) onSubmit(cuota.id, form); }}>
         <p className="text-muted text-sm mb-4 -mt-4">
-          {cuota.inscripcion.alumno.apellido}, {cuota.inscripcion.alumno.nombre} · {cuota.inscripcion.taller.nombre} · {MESES[cuota.mes]} {cuota.anio}
+          {cuota.alumno.apellido}, {cuota.alumno.nombre} · {cuota.descripcion} · {MESES[cuota.mes]} {cuota.anio}
         </p>
 
         <div className="bg-surface rounded-xl px-4 py-3 mb-5 flex items-center justify-between gap-3 text-sm">

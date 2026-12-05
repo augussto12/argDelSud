@@ -12,6 +12,7 @@ import { getErrorMessage } from '../../../shared/utils/apiError';
 import { MESES, fmtMoney } from '../../../shared/utils/format';
 import FamiliaFormModal from './FamiliaFormModal';
 import ResponsableFormModal from './ResponsableFormModal';
+import AjustesDeCuenta from './AjustesDeCuenta';
 import {
   BTN_SECUNDARIO, anioDe, fmtTelefono, linkWhatsApp,
   type CuotaDeFamilia, type FamiliaDetalle, type Responsable,
@@ -176,6 +177,9 @@ export default function FamiliaFicha({ id, onVolver }: { id: number; onVolver: (
         </section>
       </div>
 
+      {/* ── Cuotas para recalcular y descuentos vigentes: van antes de la cuenta, para que se vean ── */}
+      {familia.cuenta && <AjustesDeCuenta familiaId={familia.id} onCambio={cargar} />}
+
       {/* ── Cuenta ── */}
       {familia.cuenta && (
         <section className="bg-card border border-card rounded-xl mt-4">
@@ -186,7 +190,7 @@ export default function FamiliaFicha({ id, onVolver }: { id: number; onVolver: (
                 <p className="mt-1">
                   <span className="text-2xl font-bold text-heading">{fmtMoney(familia.cuenta.deuda)}</span>
                   <span className={`ml-2 text-sm font-semibold ${familia.cuenta.alDia ? 'text-muted' : 'text-danger-500'}`}>
-                    {familia.cuenta.alDia ? 'del mes en curso' : `${familia.cuenta.cuotasVencidas} ${familia.cuenta.cuotasVencidas === 1 ? 'cuota vencida' : 'cuotas vencidas'}`}
+                    {familia.cuenta.alDia ? 'todavía sin vencer' : `${familia.cuenta.cuotasVencidas} ${familia.cuenta.cuotasVencidas === 1 ? 'cuota vencida' : 'cuotas vencidas'}`}
                   </span>
                 </p>
               ) : <p className="mt-1 text-lg font-bold text-success-600">Al día</p>}
@@ -204,8 +208,12 @@ export default function FamiliaFicha({ id, onVolver }: { id: number; onVolver: (
                 </div>
                 {m.cuotas.map((c) => (
                   <div key={c.id} className="flex items-center gap-3 px-4 py-1.5 text-sm last:pb-3">
-                    <p className="flex-1 min-w-0 truncate text-body">{c.alumno.nombre} <span className="text-muted">· {c.taller.nombre}</span></p>
-                    {Number(c.descuento_aplicado) > 0 && <span className="hidden sm:inline text-xs text-muted">{fmtMoney(c.monto_original)} − {fmtMoney(c.descuento_aplicado)}</span>}
+                    <div className="flex-1 min-w-0">
+                      <p className="truncate text-body">{c.alumno.nombre} <span className="text-muted">· {c.descripcion}</span></p>
+                      {/* La frase que explica por qué paga eso: "Hermano 50 %. Paga completo: Santino" */}
+                      {c.descuento_detalle && <p className="text-xs text-muted truncate">{c.descuento_detalle}</p>}
+                    </div>
+                    {Number(c.descuento_aplicado) > 0 && <span className="hidden sm:inline text-xs text-muted whitespace-nowrap">{fmtMoney(c.monto_original)} − {fmtMoney(c.descuento_aplicado)}</span>}
                     {c.saldo > 0 && (
                       <span className="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-danger-50 text-danger-600">
                         {c.abonado > 0 ? `Falta ${fmtMoney(c.saldo)}` : 'Sin pagar'}

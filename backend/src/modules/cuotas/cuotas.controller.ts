@@ -2,20 +2,18 @@ import { Response } from "express";
 import { Prisma } from "@prisma/client";
 import prisma from "../../prismaClient";
 import { AuthRequest } from "../../shared/middlewares/authMiddleware";
-import logger from "../../shared/utils/logger";
 import { auditLog } from "../../shared/utils/auditLog";
 import { parseId } from "../../shared/utils/parseId";
 import { handleError, HttpError } from "../../shared/utils/httpError";
-import { finDeMes, inicioDeMes, periodoActual } from "../../shared/utils/fechas";
+import { periodoActual } from "../../shared/utils/fechas";
 import { queryInt, queryString } from "../../shared/utils/parseQuery";
-import { INSCRIPCION_VIGENTE } from "../talleres/talleres.controller";
 import { registrarIngresoDeCuota, revertirIngresoDeCuota } from "../tesoreria/tesoreria.service";
 
 const Decimal = Prisma.Decimal;
 type Decimal = Prisma.Decimal;
 
 const ESTADOS = ["pendiente", "pagada", "anulada"];
-const MESES = ["", "enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+const CONCEPTOS = ["social", "actividad", "combi", "otro"];
 
 /**
  * Regla del sistema: nada se borra físicamente. Un pago mal cargado se ANULA
@@ -27,45 +25,48 @@ const PAGO_VIGENTE = { anulado: false } as const;
 const sumarPagos = (pagos: { monto_abonado: Decimal; anulado?: boolean }[]): Decimal =>
     pagos.reduce((sum, p) => (p.anulado ? sum : sum.plus(p.monto_abonado)), new Decimal(0));
 
+/** Cómo se muestra una cuota: su descripción guardada o, en las más viejas, el nombre del grupo. */
+const titulo = (c: { concepto: string; descripcion: string | null; inscripcion?: { taller: { nombre: string } } | null }): string =>
+    c.descripcion ?? c.inscripcion?.taller.nombre ?? (c.concepto === "social" ? "Cuota social" : "Cuota");
+
+const SELECT_ALUMNO = { id: true, nombre: true, apellido: true, dni: true } as const;
+const SELECT_GRUPO = { taller: { select: { id: true, nombre: true } } } as const;
+
 // ─── Listar cuotas con filtros ─────────────────────────────
 
 export const getCuotas = async (req: AuthRequest, res: Response): Promise<void> => {
     try {
         const taller_id = queryInt(req.query.taller_id, "taller_id");
         const alumno_id = queryInt(req.query.alumno_id, "alumno_id");
+        const familia_id = queryInt(req.query.familia_id, "familia_id");
         const mes = queryInt(req.query.mes, "mes");
         const anio = queryInt(req.query.anio, "anio");
         const estado = queryString(req.query.estado);
+        const concepto = queryString(req.query.concepto);
 
-        if (estado && !ESTADOS.includes(estado)) {
-            throw new HttpError(400, 'Parámetro "estado" inválido.');
-        }
+        if (estado && !ESTADOS.includes(estado)) throw new HttpError(400, 'Parámetro "estado" inválido.');
+        if (concepto && !CONCEPTOS.includes(concepto)) throw new HttpError(400, 'Parámetro "concepto" inválido.');
 
         const where: Prisma.CuotaWhereInput = {};
-        if (taller_id !== undefined || alumno_id !== undefined) {
-            where.inscripcion = {
-                ...(taller_id !== undefined ? { taller_id } : {}),
-                ...(alumno_id !== undefined ? { alumno_id } : {}),
-            };
-        }
+        if (taller_id !== undefined) where.inscripcion = { taller_id };
+        if (alumno_id !== undefined) where.alumno_id = alumno_id;
+        if (familia_id !== undefined) where.alumno = { familia_id };
         if (mes !== undefined) where.mes = mes;
         if (anio !== undefined) where.anio = anio;
         if (estado) where.estado = estado;
+        if (concepto) where.concepto = concepto;
 
         const cuotas = await prisma.cuota.findMany({
             where,
             orderBy: [
                 { anio: "desc" }, { mes: "desc" },
-                { inscripcion: { alumno: { apellido: "asc" } } },
-                { inscripcion: { alumno: { nombre: "asc" } } },
+                { alumno: { apellido: "asc" } }, { alumno: { nombre: "asc" } },
+                // Dentro del mismo socio, primero la social
+                { concepto: "desc" }, { id: "asc" },
             ],
             include: {
-                inscripcion: {
-                    include: {
-                        alumno: { select: { id: true, nombre: true, apellido: true, dni: true } },
-                        taller: { select: { id: true, nombre: true } },
-                    },
-                },
+                alumno: { select: { ...SELECT_ALUMNO, familia_id: true } },
+                inscripcion: { select: SELECT_GRUPO },
                 pagos: {
                     select: { id: true, monto_abonado: true, metodo_pago: true, observaciones: true, creado_at: true, anulado: true, anulado_at: true },
                     orderBy: { creado_at: "desc" },
@@ -73,7 +74,7 @@ export const getCuotas = async (req: AuthRequest, res: Response): Promise<void> 
             },
         });
 
-        res.json({ ok: true, data: cuotas });
+        res.json({ ok: true, data: cuotas.map((c) => ({ ...c, descripcion: titulo(c) })) });
     } catch (err) {
         handleError(res, err, "Error obteniendo cuotas");
     }
@@ -87,13 +88,9 @@ export const getCuotaById = async (req: AuthRequest, res: Response): Promise<voi
         const cuota = await prisma.cuota.findUnique({
             where: { id },
             include: {
-                inscripcion: {
-                    include: {
-                        alumno: true,
-                        taller: true,
-                        becas: { where: { activa: true } },
-                    },
-                },
+                alumno: { select: { ...SELECT_ALUMNO, familia_id: true } },
+                inscripcion: { select: SELECT_GRUPO },
+                tipoDescuento: { select: { id: true, nombre: true } },
                 pagos: {
                     include: {
                         registrado_por: { select: { id: true, nombre: true } },
@@ -109,177 +106,9 @@ export const getCuotaById = async (req: AuthRequest, res: Response): Promise<voi
             return;
         }
 
-        res.json({ ok: true, data: cuota });
+        res.json({ ok: true, data: { ...cuota, descripcion: titulo(cuota) } });
     } catch (err) {
         handleError(res, err, "Error obteniendo cuota");
-    }
-};
-
-// ─── Generación de cuotas ───────────────────────────────────
-// Congela el precio del taller y aplica la mejor beca vigente en ese mes.
-
-type TallerParaCuotas = { id: number; nombre: string; precio_mensual: Decimal; fecha_inicio: Date; fecha_fin: Date };
-
-/** ¿El taller se dicta (aunque sea un día) durante ese mes? */
-function tallerVigenteEnPeriodo(taller: TallerParaCuotas, mes: number, anio: number): boolean {
-    return taller.fecha_inicio <= finDeMes(anio, mes) && taller.fecha_fin >= inicioDeMes(anio, mes);
-}
-
-/**
- * Genera las cuotas faltantes de un taller para un mes. Idempotente: las que ya existen no se tocan.
- * Solo incluye alumnos activos que ya estaban inscriptos al cierre de ese mes.
- */
-async function generarCuotasDeTaller(tx: Prisma.TransactionClient, taller: TallerParaCuotas, mes: number, anio: number) {
-    const primerDia = inicioDeMes(anio, mes);
-    const ultimoDia = finDeMes(anio, mes);
-
-    const inscripciones = await tx.inscripcion.findMany({
-        where: {
-            taller_id: taller.id,
-            ...INSCRIPCION_VIGENTE,
-            fecha_inscripcion: { lte: ultimoDia },
-        },
-        include: {
-            becas: {
-                // Beca vigente = activa y con algún día dentro del mes
-                where: { activa: true, fecha_inicio: { lte: ultimoDia }, fecha_fin: { gte: primerDia } },
-            },
-        },
-    });
-
-    if (inscripciones.length === 0) return { generadas: 0, existentes: 0, inscriptos: 0 };
-
-    const yaGeneradas = await tx.cuota.findMany({
-        where: { mes, anio, inscripcion_id: { in: inscripciones.map((i) => i.id) } },
-        select: { inscripcion_id: true },
-    });
-    const conCuota = new Set(yaGeneradas.map((c) => c.inscripcion_id));
-
-    const nuevas = inscripciones
-        .filter((insc) => !conCuota.has(insc.id))
-        .map((insc) => {
-            const montoOriginal = taller.precio_mensual;
-            const mejorPorcentaje = insc.becas.reduce(
-                (max, b) => (b.porcentaje_descuento.greaterThan(max) ? b.porcentaje_descuento : max),
-                new Decimal(0)
-            );
-            const descuento = montoOriginal.mul(mejorPorcentaje).div(100).toDecimalPlaces(2);
-            const montoFinal = montoOriginal.minus(descuento);
-            return {
-                inscripcion_id: insc.id,
-                mes,
-                anio,
-                monto_original: montoOriginal,
-                descuento_aplicado: descuento,
-                monto_final: montoFinal,
-                // Una beca del 100% deja la cuota en $0: no hay nada que cobrar
-                estado: montoFinal.lessThanOrEqualTo(0) ? "pagada" : "pendiente",
-            };
-        });
-
-    if (nuevas.length > 0) {
-        await tx.cuota.createMany({ data: nuevas, skipDuplicates: true });
-    }
-
-    return { generadas: nuevas.length, existentes: conCuota.size, inscriptos: inscripciones.length };
-}
-
-// ─── Generar cuotas para un taller+mes+año ──────────────────
-
-export const generarCuotas = async (req: AuthRequest, res: Response): Promise<void> => {
-    try {
-        const { taller_id, mes, anio } = req.body;
-
-        const resultado = await prisma.$transaction(async (tx) => {
-            const taller = await tx.taller.findUnique({ where: { id: taller_id } });
-            if (!taller) throw new HttpError(404, "Taller no encontrado.");
-            if (!tallerVigenteEnPeriodo(taller, mes, anio)) {
-                throw new HttpError(400, `El taller no se dicta en ${MESES[mes]} de ${anio} (revisá sus fechas de inicio y fin).`);
-            }
-
-            const r = await generarCuotasDeTaller(tx, taller, mes, anio);
-            if (r.inscriptos === 0) {
-                throw new HttpError(400, "No hay alumnos inscriptos activos en este taller para ese período.");
-            }
-            return { generadas: r.generadas, ya_existentes: r.existentes, total_inscriptos: r.inscriptos };
-        });
-
-        await auditLog({ req, accion: 'generar_cuotas', entidad: 'cuota', detalle: { taller_id, mes, anio, ...resultado } });
-
-        res.status(201).json({ ok: true, data: resultado });
-    } catch (err) {
-        handleError(res, err, "Error generando cuotas");
-    }
-};
-
-// ─── Generar cuotas MASIVO (todos los talleres activos) ─────
-// Un solo click genera las cuotas de todos los inscriptos activos.
-// Transacción: o se generan todas o ninguna.
-
-export const generarCuotasMasivo = async (req: AuthRequest, res: Response): Promise<void> => {
-    try {
-        const { mes, anio } = req.body;
-
-        const resultado = await prisma.$transaction(async (tx) => {
-            const talleres = await tx.taller.findMany({
-                where: { activo: true },
-                select: { id: true, nombre: true, precio_mensual: true, fecha_inicio: true, fecha_fin: true },
-                orderBy: { nombre: "asc" },
-            });
-
-            if (talleres.length === 0) {
-                throw new HttpError(400, "No hay talleres activos.");
-            }
-
-            let totalGeneradas = 0;
-            let totalExistentes = 0;
-            const resumenPorTaller: { taller: string; generadas: number; existentes: number; inscriptos: number }[] = [];
-            const fueraDePeriodo: string[] = [];
-
-            for (const taller of talleres) {
-                if (!tallerVigenteEnPeriodo(taller, mes, anio)) {
-                    fueraDePeriodo.push(taller.nombre);
-                    continue;
-                }
-
-                const r = await generarCuotasDeTaller(tx, taller, mes, anio);
-                totalGeneradas += r.generadas;
-                totalExistentes += r.existentes;
-
-                if (r.generadas > 0 || r.existentes > 0) {
-                    resumenPorTaller.push({ taller: taller.nombre, ...r });
-                }
-            }
-
-            return { totalGeneradas, totalExistentes, talleres: resumenPorTaller, fueraDePeriodo };
-        }, { timeout: 30_000 });
-
-        logger.info({ mes, anio, totalGeneradas: resultado.totalGeneradas, totalExistentes: resultado.totalExistentes }, "Cuotas masivas generadas");
-        await auditLog({
-            req, accion: 'generar_cuotas_masivo', entidad: 'cuota',
-            detalle: { mes, anio, generadas: resultado.totalGeneradas, ya_existian: resultado.totalExistentes, talleres_fuera_de_periodo: resultado.fueraDePeriodo.length },
-        });
-
-        // Mensaje pensado para mostrarse tal cual al tesorero
-        const periodo = `${MESES[mes]} de ${anio}`;
-        const partes: string[] = [];
-        if (resultado.totalGeneradas > 0) {
-            partes.push(`${resultado.totalGeneradas} ${resultado.totalGeneradas === 1 ? "cuota generada" : "cuotas generadas"} para ${periodo}.`);
-        } else if (resultado.totalExistentes > 0) {
-            partes.push(`Las cuotas de ${periodo} ya estaban generadas.`);
-        } else {
-            partes.push(`No había cuotas para generar en ${periodo}.`);
-        }
-        if (resultado.totalGeneradas > 0 && resultado.totalExistentes > 0) {
-            partes.push(`${resultado.totalExistentes} ya existían.`);
-        }
-        if (resultado.fueraDePeriodo.length > 0) {
-            partes.push(`${resultado.fueraDePeriodo.length === 1 ? "1 taller no se dicta" : `${resultado.fueraDePeriodo.length} talleres no se dictan`} en ese mes (${resultado.fueraDePeriodo.join(", ")}).`);
-        }
-
-        res.status(201).json({ ok: true, data: resultado, message: partes.join(" ") });
-    } catch (err) {
-        handleError(res, err, "Error generando cuotas masivas");
     }
 };
 
@@ -388,12 +217,8 @@ export const getPagos = async (req: AuthRequest, res: Response): Promise<void> =
             include: {
                 cuota: {
                     include: {
-                        inscripcion: {
-                            include: {
-                                alumno: { select: { id: true, nombre: true, apellido: true } },
-                                taller: { select: { id: true, nombre: true } },
-                            },
-                        },
+                        alumno: { select: { id: true, nombre: true, apellido: true } },
+                        inscripcion: { select: SELECT_GRUPO },
                     },
                 },
                 registrado_por: { select: { id: true, nombre: true } },
@@ -401,7 +226,7 @@ export const getPagos = async (req: AuthRequest, res: Response): Promise<void> =
             },
         });
 
-        res.json({ ok: true, data: pagos });
+        res.json({ ok: true, data: pagos.map((p) => ({ ...p, cuota: { ...p.cuota, descripcion: titulo(p.cuota) } })) });
     } catch (err) {
         handleError(res, err, "Error obteniendo pagos");
     }
@@ -452,7 +277,7 @@ export const anularPago = async (req: AuthRequest, res: Response): Promise<void>
     }
 };
 
-// ─── Deudores: alumnos con cuotas pendientes ────────────────
+// ─── Deudores: socios con cuotas pendientes ─────────────────
 
 export const getDeudores = async (req: AuthRequest, res: Response): Promise<void> => {
     try {
@@ -463,22 +288,18 @@ export const getDeudores = async (req: AuthRequest, res: Response): Promise<void
                 estado: "pendiente",
                 ...(taller_id !== undefined ? { inscripcion: { taller_id } } : {}),
             },
-            orderBy: [{ anio: "asc" }, { mes: "asc" }],
+            orderBy: [{ anio: "asc" }, { mes: "asc" }, { concepto: "desc" }, { id: "asc" }],
             include: {
-                inscripcion: {
-                    include: {
-                        alumno: { select: { id: true, nombre: true, apellido: true, dni: true, activo: true } },
-                        taller: { select: { id: true, nombre: true } },
-                    },
-                },
+                alumno: { select: { ...SELECT_ALUMNO, activo: true, familia: { select: { id: true, nombre: true } } } },
+                inscripcion: { select: SELECT_GRUPO },
                 pagos: { where: PAGO_VIGENTE, select: { monto_abonado: true, creado_at: true } },
             },
         });
 
         type DeudorAcumulado = {
-            alumno: { id: number; nombre: string; apellido: string; dni: string; activo: boolean };
+            alumno: { id: number; nombre: string; apellido: string; dni: string; activo: boolean; familia: { id: number; nombre: string } | null };
             talleres: Set<string>;
-            cuotas: { id: number; mes: number; anio: number; monto_final: Decimal; abonado: Decimal; saldo: Decimal; taller: string }[];
+            cuotas: { id: number; mes: number; anio: number; concepto: string; monto_final: Decimal; abonado: Decimal; saldo: Decimal; taller: string }[];
             deudaTotal: Decimal;
             ultimoPago: Date | null;
         };
@@ -487,7 +308,7 @@ export const getDeudores = async (req: AuthRequest, res: Response): Promise<void
         const { mes: mesActual, anio: anioActual } = periodoActual();
 
         for (const cuota of cuotasPendientes) {
-            const alumno = cuota.inscripcion.alumno;
+            const alumno = cuota.alumno;
 
             let deudor = deudoresMap.get(alumno.id);
             if (!deudor) {
@@ -497,16 +318,18 @@ export const getDeudores = async (req: AuthRequest, res: Response): Promise<void
 
             const abonado = sumarPagos(cuota.pagos);
             const saldo = cuota.monto_final.minus(abonado);
+            const nombre = titulo(cuota);
 
-            deudor.talleres.add(cuota.inscripcion.taller.nombre);
+            deudor.talleres.add(nombre);
             deudor.cuotas.push({
                 id: cuota.id,
                 mes: cuota.mes,
                 anio: cuota.anio,
+                concepto: cuota.concepto,
                 monto_final: cuota.monto_final,
                 abonado,
                 saldo,
-                taller: cuota.inscripcion.taller.nombre,
+                taller: nombre,
             });
             deudor.deudaTotal = deudor.deudaTotal.plus(saldo);
 
@@ -544,7 +367,7 @@ export const getDeudores = async (req: AuthRequest, res: Response): Promise<void
     }
 };
 
-// ─── Cuenta corriente de un alumno ──────────────────────────
+// ─── Cuenta corriente de un socio ───────────────────────────
 
 export const getCuentaAlumno = async (req: AuthRequest, res: Response): Promise<void> => {
     try {
@@ -552,7 +375,7 @@ export const getCuentaAlumno = async (req: AuthRequest, res: Response): Promise<
 
         const alumno = await prisma.alumno.findUnique({
             where: { id: alumno_id },
-            select: { id: true, nombre: true, apellido: true, dni: true, activo: true },
+            select: { ...SELECT_ALUMNO, activo: true, familia: { select: { id: true, nombre: true } } },
         });
 
         if (!alumno) {
@@ -561,12 +384,10 @@ export const getCuentaAlumno = async (req: AuthRequest, res: Response): Promise<
         }
 
         const cuotas = await prisma.cuota.findMany({
-            where: { inscripcion: { alumno_id } },
-            orderBy: [{ anio: "desc" }, { mes: "desc" }],
+            where: { alumno_id },
+            orderBy: [{ anio: "desc" }, { mes: "desc" }, { concepto: "desc" }, { id: "asc" }],
             include: {
-                inscripcion: {
-                    include: { taller: { select: { id: true, nombre: true } } },
-                },
+                inscripcion: { select: SELECT_GRUPO },
                 pagos: {
                     select: { id: true, monto_abonado: true, metodo_pago: true, observaciones: true, creado_at: true, anulado: true, anulado_at: true },
                     orderBy: { creado_at: "desc" },
@@ -594,9 +415,14 @@ export const getCuentaAlumno = async (req: AuthRequest, res: Response): Promise<
                 id: c.id,
                 mes: c.mes,
                 anio: c.anio,
-                taller: c.inscripcion.taller,
+                concepto: c.concepto,
+                descripcion: titulo(c),
+                vencimiento: c.vencimiento,
+                // Se mantiene para las pantallas que muestran "taller": en la social es su descripción
+                taller: c.inscripcion?.taller ?? { id: 0, nombre: titulo(c) },
                 monto_original: c.monto_original,
                 descuento_aplicado: c.descuento_aplicado,
+                descuento_detalle: c.descuento_detalle,
                 monto_final: c.monto_final,
                 abonado,
                 saldo,

@@ -1,6 +1,6 @@
 import {
   LayoutDashboard, Users, GraduationCap, Building2, ClipboardCheck, DollarSign, Award,
-  Shield, ScrollText, BarChart3, Smartphone, BookOpen, KeyRound, Wallet, Home,
+  Shield, ScrollText, BarChart3, Smartphone, BookOpen, KeyRound, Wallet, Home, Tag,
 } from 'lucide-react';
 import type { User } from './types';
 import type { Alcance, Permiso } from './permisos';
@@ -26,18 +26,21 @@ export interface Seccion {
 
 export const SECCIONES: Seccion[] = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard, permisos: ['tablero.ver'] },
-  // Quien ve solo sus grupos trabaja desde "Mis cursos"; quien ve todo el club, desde "Talleres"
+  // Quien ve solo sus grupos trabaja desde "Mis cursos"; quien ve todo el club, desde "Actividades"
   { to: '/mis-cursos', label: 'Mis cursos', icon: BookOpen, permisos: ['actividades.ver'], alcance: 'asignados' },
   { to: '/alumnos', label: 'Alumnos', labelAsignado: 'Mis alumnos', icon: Users, permisos: ['socios.ver'] },
   // La familia es el grupo que se cobra junto: responsables, socios y cuenta. No es para quien ve solo sus grupos.
   { to: '/familias', label: 'Familias', icon: Home, permisos: ['socios.ver'], alcance: 'todo' },
   { to: '/profesores', label: 'Profesores', icon: GraduationCap, permisos: ['personal.ver'] },
-  { to: '/talleres', label: 'Talleres', icon: Building2, permisos: ['actividades.ver'], alcance: 'todo' },
+  // Los grupos, ordenados por disciplina y nivel (la ruta se sigue llamando /talleres)
+  { to: '/talleres', label: 'Actividades', icon: Building2, permisos: ['actividades.ver'], alcance: 'todo' },
   { to: '/asistencia', label: 'Asistencia', labelAsignado: 'Pasar lista', icon: ClipboardCheck, permisos: ['asistencia.ver'] },
   // Cuotas: lo que cada alumno debe y paga. Tesorería: la plata real del club, por cuenta y por caja.
   { to: '/cuotas', label: 'Cuotas', icon: DollarSign, permisos: ['cuotas.ver'] },
+  // Cuánto se cobra (cuota social y cada actividad) y qué se descuenta, a quién y hasta cuándo
+  { to: '/precios', label: 'Precios', icon: Tag, permisos: ['cuotas.ver'] },
+  { to: '/descuentos', label: 'Descuentos y becas', icon: Award, permisos: ['descuentos.ver'] },
   { to: '/tesoreria', label: 'Tesorería', icon: Wallet, permisos: ['tesoreria.ver'] },
-  { to: '/becas', label: 'Becas', icon: Award, permisos: ['descuentos.ver'] },
   { to: '/metricas', label: 'Métricas', icon: BarChart3, permisos: ['metricas.ver'] },
   { to: '/portal-admin', label: 'Portal del Socio', icon: Smartphone, permisos: ['novedades.publicar', 'portal.accesos'] },
   { to: '/auditoria', label: 'Auditoría', icon: ScrollText, permisos: ['auditoria.ver'] },

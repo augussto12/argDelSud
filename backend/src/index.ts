@@ -18,7 +18,9 @@ import profesorRoutes from "./modules/profesores/profesores.routes";
 import tallerRoutes from "./modules/talleres/talleres.routes";
 import asistenciaRoutes from "./modules/asistencia/asistencia.routes";
 import cuotaRoutes from "./modules/cuotas/cuotas.routes";
-import becaRoutes from "./modules/becas/becas.routes";
+import descuentoRoutes from "./modules/descuentos/descuentos.routes";
+import precioRoutes from "./modules/precios/precios.routes";
+import actividadRoutes from "./modules/actividades/actividades.routes";
 import dashboardRoutes from "./modules/dashboard/dashboard.routes";
 import usuarioRoutes from "./modules/usuarios/usuarios.routes";
 import auditoriaRoutes from "./modules/auditoria/auditoria.routes";
@@ -30,6 +32,7 @@ import rolRoutes from "./modules/roles/roles.routes";
 import tesoreriaRoutes from "./modules/tesoreria/tesoreria.routes";
 import familiaRoutes from "./modules/familias/familias.routes";
 import { completarFamilias } from "./modules/familias/familias.service";
+import { iniciarGeneracionAutomatica } from "./modules/cuotas/generacion.service";
 import { completarPerfilesDeProfesores } from "./modules/usuarios/perfilProfesor";
 
 const app = express();
@@ -73,7 +76,9 @@ app.use("/api/profesores", profesorRoutes);
 app.use("/api/talleres", tallerRoutes);
 app.use("/api/asistencias", asistenciaRoutes);
 app.use("/api/cuotas", cuotaRoutes);
-app.use("/api/becas", becaRoutes);
+app.use("/api/descuentos", descuentoRoutes);       // tipos, reglas y descuentos asignados (antes "becas")
+app.use("/api/precios", precioRoutes);             // precios con vigencia
+app.use("/api/actividades", actividadRoutes);      // disciplinas, niveles y sedes
 app.use("/api/dashboard", dashboardRoutes);
 app.use("/api/usuarios", usuarioRoutes);
 app.use("/api/auditoria", auditoriaRoutes);
@@ -108,8 +113,10 @@ process.on("SIGINT", async () => {
 /**
  * El backend necesita las columnas de baja lógica (database/06_baja_logica.sql), la
  * ficha de profesor de los usuarios (database/08_profesor_usuario.sql), los roles con
- * permisos (database/09_roles_permisos.sql), las tablas de tesorería (database/10_tesoreria.sql)
- * y las familias (database/11_familias.sql).
+ * permisos (database/09_roles_permisos.sql), las tablas de tesorería (database/10_tesoreria.sql),
+ * las familias (database/11_familias.sql), las disciplinas (database/12_actividades.sql), las
+ * cuotas con concepto y los precios (database/13_cuotas_conceptos.sql) y los descuentos
+ * (database/14_descuentos.sql).
  * Si faltan, es preferible no arrancar y decirlo claro en el log, antes que levantar
  * y que todo falle con un error genérico (sin usuarios.profesor_id no anda ni el login).
  */
@@ -128,7 +135,12 @@ async function verificarEsquema(): Promise<void> {
                 OR (table_name = 'rol_permisos' AND column_name = 'permiso')
                 OR (table_name = 'movimientos' AND column_name = 'revierte_id')
                 OR (table_name = 'alumnos' AND column_name = 'familia_id')
-                OR (table_name = 'responsables' AND column_name = 'es_titular'))`;
+                OR (table_name = 'responsables' AND column_name = 'es_titular')
+                OR (table_name = 'talleres' AND column_name = 'disciplina_id')
+                OR (table_name = 'cuotas' AND column_name = 'alumno_id')
+                OR (table_name = 'precios' AND column_name = 'vigente_desde')
+                OR (table_name = 'configuracion' AND column_name = 'dia_vencimiento')
+                OR (table_name = 'descuentos_asignados' AND column_name = 'tipo_descuento_id'))`;
     } catch (err) {
         // Base caída o sin permisos de lectura del catálogo: no se bloquea el arranque por esto
         logger.warn({ err }, "No se pudo verificar el esquema de la base");
@@ -142,10 +154,13 @@ async function verificarEsquema(): Promise<void> {
         ...(hay("roles") && hay("rol_permisos") ? [] : ["database/09_roles_permisos.sql"]),
         ...(hay("movimientos") ? [] : ["database/10_tesoreria.sql"]),
         ...(hay("alumnos") && hay("responsables") ? [] : ["database/11_familias.sql"]),
+        ...(hay("talleres") ? [] : ["database/12_actividades.sql"]),
+        ...(hay("cuotas") && hay("precios") && hay("configuracion") ? [] : ["database/13_cuotas_conceptos.sql"]),
+        ...(hay("descuentos_asignados") ? [] : ["database/14_descuentos.sql"]),
     ];
 
     if (faltan.length > 0) {
-        const mensaje = `Falta actualizar la base de datos: ejecutá ${faltan.join(" y ")} y volvé a iniciar el backend.`;
+        const mensaje = `Falta actualizar la base de datos: ejecutá, en este orden, ${faltan.join(", ")} y volvé a iniciar el backend.`;
         logger.fatal(mensaje);
         console.error(`\n❌ ${mensaje}\n`);
         process.exit(1);
@@ -174,5 +189,7 @@ verificarEsquema().then(completarDatos).then(() => {
     app.listen(config.port, "0.0.0.0", () => {
         logger.info({ port: config.port, env: config.nodeEnv }, "🚀 argDelSud API lista");
     });
+    // Las cuotas del mes se generan solas: una vez por día y al inscribir a alguien
+    iniciarGeneracionAutomatica();
 });
 

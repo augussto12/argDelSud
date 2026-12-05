@@ -23,12 +23,43 @@ export interface Cuota {
   descuento_aplicado: string;
   monto_final: string;
   estado: string;
-  inscripcion: {
-    alumno: { id: number; nombre: string; apellido: string; dni: string };
-    taller: { id: number; nombre: string };
-  };
+  /** "social", "actividad", "combi" u "otro" */
+  concepto: string;
+  /** Cómo se muestra: "Cuota social", "Fútbol · Liga 2012" */
+  descripcion: string;
+  vencimiento?: string;
+  /** La frase que explica el descuento: "Hermano 50 %. Paga completo: Santino" */
+  descuento_detalle?: string | null;
+  alumno: { id: number; nombre: string; apellido: string; dni: string; familia_id?: number | null };
+  /** Solo la cuota de una actividad tiene inscripción */
+  inscripcion?: { taller: { id: number; nombre: string } } | null;
   pagos: CuotaPago[];
 }
+
+/** Respuesta de GET /cuotas/mes */
+export interface ResumenMes {
+  mes: number;
+  anio: number;
+  cuotas: number;
+  pagadas: number;
+  esperado: number;
+  cobrado: number;
+  pendiente: number;
+  descuentos: number;
+  familias: number;
+  familias_sin_pagar: number;
+  por_concepto: { concepto: string; cuotas: number; esperado: number; cobrado: number }[];
+  generacion_automatica: boolean;
+  ultima_generacion: string | null;
+  para_revisar: { familia_id: number; familia: string; motivo: string }[];
+}
+
+export const CONCEPTO_LABELS: Record<string, string> = {
+  social: 'Cuota social',
+  actividad: 'Actividades',
+  combi: 'Combi',
+  otro: 'Otros cargos',
+};
 
 export interface TallerOption {
   id: number;
@@ -50,6 +81,10 @@ export interface CuentaCuota {
   mes: number;
   anio: number;
   taller: { id: number; nombre: string };
+  concepto?: string;
+  descripcion?: string;
+  vencimiento?: string;
+  descuento_detalle?: string | null;
   monto_original: string;
   descuento_aplicado: string;
   monto_final: string;
@@ -79,7 +114,7 @@ export interface AlumnoSearch {
   activo?: boolean;
 }
 
-export type Tab = 'cuotas' | 'deudores' | 'cuenta';
+export type Tab = 'cuotas' | 'deudores' | 'cuenta' | 'config';
 
 export const METODOS_PAGO = ['efectivo', 'transferencia', 'debito'] as const;
 
@@ -111,7 +146,9 @@ export function cuotaDesdeCuenta(c: CuentaCuota, alumno: CuentaAlumno['alumno'])
     id: c.id, mes: c.mes, anio: c.anio,
     monto_original: c.monto_original, descuento_aplicado: c.descuento_aplicado, monto_final: c.monto_final,
     estado: c.estado, pagos: c.pagos,
-    inscripcion: { alumno, taller: c.taller },
+    concepto: c.concepto ?? 'actividad', descripcion: c.descripcion ?? c.taller.nombre,
+    vencimiento: c.vencimiento, descuento_detalle: c.descuento_detalle,
+    alumno, inscripcion: null,
   };
 }
 

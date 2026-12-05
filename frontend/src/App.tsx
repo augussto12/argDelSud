@@ -18,7 +18,8 @@ const AsistenciaPage = lazy(() => import('./modules/asistencia/AsistenciaPage'))
 // La carpeta se sigue llamando "tesoreria", pero es la pantalla de Cuotas (cuotas, pagos, deudores)
 const CuotasPage = lazy(() => import('./modules/tesoreria/TesoreriaPage'));
 const CajaPage = lazy(() => import('./modules/caja/CajaPage'));
-const BecasPage = lazy(() => import('./modules/becas/BecasPage'));
+const DescuentosPage = lazy(() => import('./modules/descuentos/DescuentosPage'));
+const PreciosPage = lazy(() => import('./modules/precios/PreciosPage'));
 const UsuariosPage = lazy(() => import('./modules/usuarios/UsuariosPage'));
 const RolesPage = lazy(() => import('./modules/roles/RolesPage'));
 const AuditoriaPage = lazy(() => import('./modules/auditoria/AuditoriaPage'));
@@ -152,7 +153,10 @@ export default function App() {
             <Route path="/asistencia" element={<Seccion to="/asistencia"><AsistenciaPage /></Seccion>} />
             <Route path="/cuotas" element={<Seccion to="/cuotas"><CuotasPage /></Seccion>} />
             <Route path="/tesoreria" element={<Seccion to="/tesoreria"><CajaPage /></Seccion>} />
-            <Route path="/becas" element={<Seccion to="/becas"><BecasPage /></Seccion>} />
+            <Route path="/precios" element={<Seccion to="/precios"><PreciosPage /></Seccion>} />
+            <Route path="/descuentos" element={<Seccion to="/descuentos"><DescuentosPage /></Seccion>} />
+            {/* La pantalla se llamaba "Becas": los enlaces viejos siguen andando */}
+            <Route path="/becas" element={<Navigate to="/descuentos" replace />} />
             <Route path="/metricas" element={<Seccion to="/metricas"><MetricasPage /></Seccion>} />
             <Route path="/portal-admin" element={<Seccion to="/portal-admin"><PortalAdminPage /></Seccion>} />
             <Route path="/auditoria" element={<Seccion to="/auditoria"><AuditoriaPage /></Seccion>} />

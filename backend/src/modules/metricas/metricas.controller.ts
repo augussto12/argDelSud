@@ -2,9 +2,10 @@ import { Response } from "express";
 import prisma from "../../prismaClient";
 import { AuthRequest } from "../../shared/middlewares/authMiddleware";
 import { handleError } from "../../shared/utils/httpError";
-import { ultimosPeriodos } from "../../shared/utils/fechas";
+import { hoyFecha, ultimosPeriodos } from "../../shared/utils/fechas";
 import { queryIntEnRango } from "../../shared/utils/parseQuery";
 import { INSCRIPCION_VIGENTE } from "../talleres/talleres.controller";
+import { cargarPrecios, precioDeGrupoEn } from "../cuotas/precios.service";
 
 const MESES_NOMBRE = ["", "Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"];
 
@@ -18,6 +19,8 @@ export const getMetricas = async (req: AuthRequest, res: Response): Promise<void
         const meses = queryIntEnRango(req.query.meses, 12, 1, 36);
         const periodos = ultimosPeriodos(meses); // termina en el mes actual (hora de Argentina)
         const noAnulada = { estado: { not: "anulada" } };
+        const hoy = hoyFecha();
+        const precios = await cargarPrecios();
 
         const [
             talleres,
@@ -34,7 +37,7 @@ export const getMetricas = async (req: AuthRequest, res: Response): Promise<void
         ] = await Promise.all([
             prisma.taller.findMany({
                 where: { activo: true },
-                select: { id: true, nombre: true, precio_mensual: true },
+                select: { id: true, nombre: true, disciplina_id: true, nivel_id: true },
                 orderBy: { nombre: "asc" },
             }),
             // Facturado y cantidad de cuotas por mes/año
@@ -65,7 +68,7 @@ export const getMetricas = async (req: AuthRequest, res: Response): Promise<void
                 where: INSCRIPCION_VIGENTE,
             }),
             prisma.cuota.findMany({
-                where: { estado: "pendiente" },
+                where: { estado: "pendiente", inscripcion_id: { not: null } },
                 select: { inscripcion: { select: { taller_id: true } } },
             }),
             // Deuda total = saldo de todas las cuotas pendientes
@@ -111,20 +114,23 @@ export const getMetricas = async (req: AuthRequest, res: Response): Promise<void
         // ─── Ranking de talleres ───
         const recaudadoPorTaller = new Map<number, number>();
         for (const pago of recaudadoPorCuota) {
-            const tallerId = pago.cuota.inscripcion.taller_id;
+            // La cuota social no es de ningún grupo: no entra en el ranking
+            const tallerId = pago.cuota.inscripcion?.taller_id;
+            if (tallerId === undefined) continue;
             recaudadoPorTaller.set(tallerId, (recaudadoPorTaller.get(tallerId) || 0) + Number(pago.monto_abonado));
         }
         const inscriptosMap = new Map(inscriptosPorTaller.map((i) => [i.taller_id, i._count]));
         const pendientesPorTaller = new Map<number, number>();
         for (const c of pendientesPorInscripcion) {
-            const tallerId = c.inscripcion.taller_id;
+            const tallerId = c.inscripcion?.taller_id;
+            if (tallerId === undefined) continue;
             pendientesPorTaller.set(tallerId, (pendientesPorTaller.get(tallerId) || 0) + 1);
         }
 
         const rankingTalleres = talleres
             .map((taller) => {
                 const inscriptos = inscriptosMap.get(taller.id) || 0;
-                const precio = Number(taller.precio_mensual);
+                const precio = precioDeGrupoEn(precios, taller, hoy)?.monto ?? 0;
                 return {
                     id: taller.id,
                     nombre: taller.nombre,

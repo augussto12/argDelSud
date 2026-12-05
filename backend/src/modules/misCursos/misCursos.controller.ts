@@ -49,6 +49,7 @@ export const getMisCursos = async (req: AuthRequest, res: Response): Promise<voi
             where: { profesor_id: profesor.id, activo: true },
             orderBy: { nombre: "asc" },
             include: {
+                disciplina: { select: { nombre: true } },
                 tallerDias: { where: { activo: true }, include: { dia: true }, orderBy: { dia_id: "asc" } },
                 inscripciones: {
                     where: INSCRIPCION_VIGENTE,
@@ -94,7 +95,7 @@ export const getMisCursos = async (req: AuthRequest, res: Response): Promise<voi
             if (t.inscripciones.length > 0) {
                 for (let d = 1; d <= DIAS_DE_PENDIENTES; d++) {
                     const fecha = new Date(hoy.getTime() - d * UN_DIA);
-                    if (fecha < t.fecha_inicio || fecha > t.fecha_fin) continue;
+                    if (fecha < t.fecha_inicio || (t.fecha_fin !== null && fecha > t.fecha_fin)) continue;
                     if (diasDeClase.has(DIAS[fecha.getUTCDay()]) && !porFecha.has(iso(fecha))) listasPendientes.push(iso(fecha));
                 }
             }
@@ -124,7 +125,7 @@ export const getMisCursos = async (req: AuthRequest, res: Response): Promise<voi
             return {
                 id: t.id,
                 nombre: t.nombre,
-                categoria: t.categoria,
+                categoria: t.disciplina?.nombre ?? t.categoria,
                 cupo_maximo: t.cupo_maximo,
                 inscriptos: t.inscripciones.length,
                 horarios,

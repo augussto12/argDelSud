@@ -2,7 +2,7 @@ import { usePuede } from '../../../shared/hooks/useAuthStore';
 import Modal from '../../../shared/components/Modal';
 import type { Cuota } from '../types';
 import { MESES, METODO_ICONS, METODO_LABELS, fmtMoney, estadoBadge, saldoDeCuota } from '../types';
-import { fmtFechaDeTimestamp, fmtHoraDeTimestamp } from '../../../shared/utils/format';
+import { fmtFecha, fmtFechaDeTimestamp, fmtHoraDeTimestamp } from '../../../shared/utils/format';
 import { CreditCard, Undo2 } from 'lucide-react';
 
 interface Props {
@@ -22,8 +22,9 @@ export default function DetalleCuotaModal({ cuota, onClose, onPagar, onAnularPag
     <Modal open onClose={onClose} title="Detalle de Cuota">
       <div className="flex items-start justify-between gap-3 mb-5 -mt-4">
         <p className="text-muted text-sm">
-          {cuota.inscripcion.alumno.apellido}, {cuota.inscripcion.alumno.nombre} · {cuota.inscripcion.taller.nombre}<br />
+          {cuota.alumno.apellido}, {cuota.alumno.nombre} · {cuota.descripcion}<br />
           <span className="font-semibold text-body">{MESES[cuota.mes]} {cuota.anio}</span>
+          {cuota.vencimiento && <span> · vence el {fmtFecha(cuota.vencimiento)}</span>}
         </p>
         {estadoBadge(cuota.estado)}
       </div>
@@ -34,7 +35,7 @@ export default function DetalleCuotaModal({ cuota, onClose, onPagar, onAnularPag
           <p className="text-lg font-bold text-heading">{fmtMoney(cuota.monto_original)}</p>
         </div>
         <div className="bg-surface rounded-xl p-3 text-center">
-          <p className="text-xs text-muted font-semibold uppercase mb-1">Beca</p>
+          <p className="text-xs text-muted font-semibold uppercase mb-1">Descuento</p>
           <p className={`text-lg font-bold ${tieneDescuento ? 'text-success-600' : 'text-muted'}`}>{tieneDescuento ? `-${fmtMoney(cuota.descuento_aplicado)}` : '—'}</p>
         </div>
         <div className="bg-surface rounded-xl p-3 text-center">
@@ -42,6 +43,12 @@ export default function DetalleCuotaModal({ cuota, onClose, onPagar, onAnularPag
           <p className="text-lg font-bold text-heading">{fmtMoney(cuota.monto_final)}</p>
         </div>
       </div>
+      {cuota.descuento_detalle && (
+        <p className="text-sm text-body bg-surface rounded-xl px-3.5 py-2.5 mb-3">
+          <span className="text-xs text-muted font-semibold uppercase block mb-0.5">Por qué paga esto</span>
+          {cuota.descuento_detalle}
+        </p>
+      )}
       <div className="grid grid-cols-2 gap-3 mb-6">
         <div className="bg-surface rounded-xl p-3 text-center">
           <p className="text-xs text-muted font-semibold uppercase mb-1">Abonado</p>

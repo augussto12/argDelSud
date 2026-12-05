@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
-import { DollarSign, AlertTriangle, User } from 'lucide-react';
+import { DollarSign, AlertTriangle, User, Settings } from 'lucide-react';
+import { usePuede } from '../../shared/hooks/useAuthStore';
 import PageLoader from '../../shared/components/PageLoader';
 import { useTesoreriaCuotas } from './hooks/useTesoreriaCuotas';
 import { useTesoreriaDeudores } from './hooks/useTesoreriaDeudores';
@@ -7,12 +8,15 @@ import { useTesoreriaCuenta } from './hooks/useTesoreriaCuenta';
 import CuotasTab from './components/CuotasTab';
 import DeudoresTab from './components/DeudoresTab';
 import CuentaAlumnoTab from './components/CuentaAlumnoTab';
+import ConfiguracionTab from './components/ConfiguracionTab';
 import PagoModal from './components/PagoModal';
 import DetalleCuotaModal from './components/DetalleCuotaModal';
 import type { Tab, Cuota } from './types';
 
 export default function TesoreriaPage() {
   const [activeTab, setActiveTab] = useState<Tab>('cuotas');
+  // Vencimiento, combinación de descuentos y demás opciones: solo para quien administra precios y reglas
+  const puedeConfigurar = usePuede('cuotas.configurar');
 
   // Modal state
   const [showPagoModal, setShowPagoModal] = useState(false);
@@ -49,16 +53,17 @@ export default function TesoreriaPage() {
     { key: 'cuotas', label: 'Cuotas del Mes', corto: 'Cuotas', icon: DollarSign },
     { key: 'deudores', label: 'Deudores', corto: 'Deudores', icon: AlertTriangle },
     { key: 'cuenta', label: 'Cuenta Alumno', corto: 'Cuenta', icon: User },
+    ...(puedeConfigurar ? [{ key: 'config' as Tab, label: 'Configuración', corto: 'Config.', icon: Settings }] : []),
   ];
 
-  if (cuotasHook.loadingPage) return <PageLoader text="Cargando tesorería..." />;
+  if (cuotasHook.loadingPage) return <PageLoader text="Cargando cuotas..." />;
 
   return (
     <div className="animate-fadeIn">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
         <div>
           <h1 className="text-2xl font-bold text-heading">Cuotas</h1>
-          <p className="text-muted text-sm mt-0.5">Gestión de cuotas, pagos y deudas</p>
+          <p className="text-muted text-sm mt-0.5">Lo que cada socio debe y paga, mes a mes</p>
         </div>
       </div>
 
@@ -81,7 +86,7 @@ export default function TesoreriaPage() {
       {activeTab === 'cuotas' && (
         <CuotasTab
           {...cuotasHook}
-          onGenerarMasivo={cuotasHook.handleGenerarMasivo}
+          onActualizar={cuotasHook.handleActualizar}
           onOpenPago={abrirPago}
           onOpenDetalle={abrirDetalle}
           onAnular={cuotasHook.handleAnularCuota}
@@ -105,6 +110,8 @@ export default function TesoreriaPage() {
           onOpenDetalle={abrirDetalle}
         />
       )}
+
+      {activeTab === 'config' && puedeConfigurar && <ConfiguracionTab />}
 
       {/* Modals */}
       {showPagoModal && selectedCuota && (

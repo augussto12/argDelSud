@@ -4,9 +4,10 @@ import { AuthRequest } from "../../shared/middlewares/authMiddleware";
 import { parseId } from "../../shared/utils/parseId";
 import { handleError, HttpError } from "../../shared/utils/httpError";
 import {
-    calcularEstadoDeCuenta, cuotasDeAlumno, haceDias, idsDeAlumnosDelUsuario,
+    calcularEstadoDeCuenta, cuotasDeAlumno, cuotasParaLaFamilia, estadoDeCuentaDeFilas, haceDias, idsDeAlumnosDelUsuario,
     leerTokenDeCarnet, resumenDeAsistencia, talleresDeAlumno, tokenDeCarnet,
 } from "./portal.service";
+import { leerConfiguracion } from "../cuotas/configuracion.service";
 
 /**
  * Regla de seguridad del portal: un socio solo ve a los alumnos que tiene vinculados.
@@ -25,7 +26,8 @@ export const getResumen = async (req: AuthRequest, res: Response): Promise<void>
     try {
         const ids = await idsDeAlumnosDelUsuario(req.user!.id);
 
-        const [usuario, alumnosBase, novedades] = await Promise.all([
+        const [config, usuario, alumnosBase, novedades] = await Promise.all([
+            leerConfiguracion(),
             prisma.usuario.findUnique({ where: { id: req.user!.id }, select: { nombre: true, email: true } }),
             prisma.alumno.findMany({
                 where: { id: { in: ids } },
@@ -51,7 +53,8 @@ export const getResumen = async (req: AuthRequest, res: Response): Promise<void>
                     ...a,
                     carnetToken: tokenDeCarnet(a.id),
                     talleres,
-                    cuenta: calcularEstadoDeCuenta(cuotas),
+                    // Contado como lo ve la familia: con la social sumada a la actividad, es una sola cuota por mes
+                    cuenta: estadoDeCuentaDeFilas(cuotasParaLaFamilia(cuotas, config.mostrar_social_familias)),
                     asistencia,
                 };
             })
@@ -68,27 +71,11 @@ export const getResumen = async (req: AuthRequest, res: Response): Promise<void>
 export const getCuotasDeAlumno = async (req: AuthRequest, res: Response): Promise<void> => {
     try {
         const alumnoId = await exigirAlumnoPropio(req);
-        const cuotas = await cuotasDeAlumno(alumnoId);
+        const [cuotas, config] = await Promise.all([cuotasDeAlumno(alumnoId), leerConfiguracion()]);
 
-        const data = cuotas.map((c) => {
-            const abonado = c.pagos.reduce((s, p) => s + Number(p.monto_abonado), 0);
-            const saldo = c.estado === "pendiente" ? Math.max(0, Number(c.monto_final) - abonado) : 0;
-            return {
-                id: c.id,
-                mes: c.mes,
-                anio: c.anio,
-                taller: c.inscripcion.taller.nombre,
-                monto_original: c.monto_original,
-                descuento_aplicado: c.descuento_aplicado,
-                monto_final: c.monto_final,
-                abonado: Math.round(abonado * 100) / 100,
-                saldo: Math.round(saldo * 100) / 100,
-                estado: c.estado,
-                pagos: c.pagos,
-            };
-        });
+        const data = cuotasParaLaFamilia(cuotas, config.mostrar_social_familias);
 
-        res.json({ ok: true, data, resumen: calcularEstadoDeCuenta(cuotas) });
+        res.json({ ok: true, data, resumen: estadoDeCuentaDeFilas(data) });
     } catch (err) {
         handleError(res, err, "Error obteniendo cuotas del portal");
     }

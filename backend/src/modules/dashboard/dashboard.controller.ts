@@ -83,7 +83,9 @@ export const getRecaudacion = async (req: AuthRequest, res: Response): Promise<v
             // El total incluye lo cobrado por talleres hoy desactivados; el desglose solo los activos
             entry.total = redondear((entry.total as number) + monto);
 
-            const nombre = nombrePorTaller.get(pago.cuota.inscripcion.taller_id);
+            // La cuota social no es de ningún grupo: entra en el total y no en el desglose
+            const tallerId = pago.cuota.inscripcion?.taller_id;
+            const nombre = tallerId !== undefined ? nombrePorTaller.get(tallerId) : undefined;
             if (nombre) entry[nombre] = redondear((entry[nombre] as number) + monto);
         }
 
@@ -127,6 +129,7 @@ export const getCalendario = async (_req: AuthRequest, res: Response): Promise<v
                         id: true,
                         nombre: true,
                         categoria: true,
+                        disciplina: { select: { nombre: true } },
                         cupo_maximo: true,
                         profesor: { select: { nombre: true, apellido: true } },
                         _count: { select: { inscripciones: { where: INSCRIPCION_VIGENTE } } },
@@ -145,7 +148,7 @@ export const getCalendario = async (_req: AuthRequest, res: Response): Promise<v
             calendario[td.dia.nombre]?.push({
                 taller_id: td.taller.id,
                 nombre: td.taller.nombre,
-                categoria: td.taller.categoria,
+                categoria: td.taller.disciplina?.nombre ?? td.taller.categoria,
                 profesor: `${td.taller.profesor.nombre} ${td.taller.profesor.apellido}`,
                 hora_inicio: dateAHora(td.hora_inicio),
                 hora_fin: dateAHora(td.hora_fin),

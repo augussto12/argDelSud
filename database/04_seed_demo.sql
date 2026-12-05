@@ -2,7 +2,8 @@
 -- 04_seed_demo.sql — Datos de prueba para desarrollo
 -- =====================================================
 -- ⚠️ Solo para entornos de desarrollo/testing
--- Ejecutar después de 03_seed.sql
+-- Ejecutar con la base completa: después de 14_descuentos.sql (usa las tablas de precios y
+-- descuentos). Para una demo completa conviene `npm run seed:demo` (ver README.md).
 
 SET search_path TO argentinos_del_sud;
 
@@ -119,14 +120,35 @@ INSERT INTO becas (inscripcion_id, porcentaje_descuento, motivo, fecha_inicio, f
      50.00, 'Situación económica familiar', '2026-03-01', '2026-05-31')
 ON CONFLICT DO NOTHING;
 
+-- El sistema lee los descuentos de `descuentos_asignados`: la beca se copia ahí como tipo Beca
+-- (lo mismo que hace 14_descuentos.sql con las becas que ya existían).
+INSERT INTO descuentos_asignados (tipo_descuento_id, inscripcion_id, porcentaje, motivo, fecha_inicio, fecha_fin, activo, creado_at, beca_id)
+SELECT (SELECT id FROM tipos_descuento WHERE clase = 'beca' ORDER BY id LIMIT 1),
+       b.inscripcion_id, b.porcentaje_descuento, b.motivo, b.fecha_inicio, b.fecha_fin, b.activa, b.creado_at, b.id
+  FROM becas b
+ WHERE NOT EXISTS (SELECT 1 FROM descuentos_asignados d WHERE d.beca_id = b.id);
+
+-- ─── Precios ─────────────────────────────────────────
+-- El precio de cada grupo se lee de la tabla `precios`: cada taller de prueba queda con el suyo.
+
+INSERT INTO precios (concepto, taller_id, monto, vigente_desde)
+SELECT 'actividad', t.id, t.precio_mensual, DATE '2000-01-01'
+  FROM talleres t
+ WHERE t.precio_mensual > 0
+   AND NOT EXISTS (SELECT 1 FROM precios p WHERE p.taller_id = t.id);
+
 -- ─── Cuotas de Marzo 2026 ────────────────────────────
 -- Generamos cuotas para todos los inscritos en Fútbol Infantil
 
-INSERT INTO cuotas (inscripcion_id, mes, anio, monto_original, descuento_aplicado, monto_final)
+INSERT INTO cuotas (alumno_id, concepto, inscripcion_id, mes, anio, descripcion, vencimiento, monto_original, descuento_aplicado, monto_final)
 SELECT
+    i.alumno_id,
+    'actividad',
     i.id,
     3,       -- Marzo
     2026,
+    t.nombre,
+    DATE '2026-03-10',
     t.precio_mensual,
     0,
     t.precio_mensual
@@ -136,14 +158,19 @@ WHERE t.nombre = 'Fútbol Infantil'
 ON CONFLICT (inscripcion_id, mes, anio) DO NOTHING;
 
 -- Cuota de Sofía en Voley con beca aplicada
-INSERT INTO cuotas (inscripcion_id, mes, anio, monto_original, descuento_aplicado, monto_final)
+INSERT INTO cuotas (alumno_id, concepto, inscripcion_id, mes, anio, descripcion, vencimiento, monto_original, descuento_aplicado, monto_final, descuento_detalle)
 SELECT
+    i.alumno_id,
+    'actividad',
     i.id,
     3,
     2026,
+    t.nombre,
+    DATE '2026-03-10',
     t.precio_mensual,
     t.precio_mensual * 0.50,
-    t.precio_mensual * 0.50
+    t.precio_mensual * 0.50,
+    'Beca 50 %'
 FROM inscripciones i
 JOIN talleres t ON t.id = i.taller_id
 JOIN alumnos a ON a.id = i.alumno_id

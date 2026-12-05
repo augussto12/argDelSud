@@ -27,7 +27,7 @@ export interface SocioDeFamilia {
 export interface CuentaDeFamilia {
   deuda: number;
   cuotasPendientes: number;
-  /** Pendientes de meses anteriores al actual: son las que cuentan como atraso */
+  /** Pendientes con el vencimiento ya pasado: son las que cuentan como atraso */
   cuotasVencidas: number;
   alDia: boolean;
 }
@@ -59,8 +59,16 @@ export interface CuotaDeFamilia {
   monto_original: string;
   descuento_aplicado: string;
   monto_final: string;
+  /** "social" o "actividad" */
+  concepto: string;
+  /** Cómo se muestra: "Cuota social", "Fútbol · Liga 2012" */
+  descripcion: string;
+  vencimiento: string;
+  /** La frase que explica el descuento: "Hermano 50 %. Paga completo: Santino" */
+  descuento_detalle: string | null;
   alumno: { id: number; nombre: string; apellido: string };
-  taller: { id: number; nombre: string };
+  /** Solo en la cuota de una actividad */
+  taller: { id: number; nombre: string } | null;
   abonado: number;
   saldo: number;
 }

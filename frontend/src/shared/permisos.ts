@@ -12,7 +12,7 @@ export const PERMISOS = [
   'actividades.ver', 'actividades.gestionar', 'actividades.inscribir',
   'personal.ver', 'personal.gestionar',
   'asistencia.ver', 'asistencia.tomar',
-  'cuotas.ver', 'cuotas.cobrar', 'cuotas.anular_cobro', 'cuotas.ajustar',
+  'cuotas.ver', 'cuotas.cobrar', 'cuotas.anular_cobro', 'cuotas.ajustar', 'cuotas.configurar',
   'descuentos.ver', 'descuentos.asignar',
   'tesoreria.ver', 'tesoreria.cargar', 'tesoreria.anular', 'tesoreria.cuentas', 'tesoreria.exportar',
   'novedades.publicar', 'portal.accesos',

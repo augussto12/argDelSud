@@ -22,6 +22,16 @@ export function hoyISO(): string {
     return formatoISO.format(new Date());
 }
 
+/** El día calendario de Argentina en que ocurrió un instante, como "YYYY-MM-DD". */
+export function fechaISOEnArgentina(instante: Date): string {
+    return formatoISO.format(instante);
+}
+
+/** Columna DATE (medianoche UTC) → "YYYY-MM-DD". */
+export function fechaAISO(fecha: Date): string {
+    return fecha.toISOString().substring(0, 10);
+}
+
 /** Fecha de hoy en Argentina como Date (medianoche UTC), lista para comparar con columnas DATE. */
 export function hoyFecha(): Date {
     return new Date(`${hoyISO()}T00:00:00.000Z`);

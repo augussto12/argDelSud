@@ -4,17 +4,19 @@ import { useToastStore } from '../../../shared/hooks/useToastStore';
 import { showConfirm } from '../../../shared/hooks/useConfirmStore';
 import { getErrorMessage } from '../../../shared/utils/apiError';
 import { MESES } from '../../../shared/utils/format';
-import type { Cuota, TallerOption } from '../types';
+import type { Cuota, ResumenMes, TallerOption } from '../types';
 
 export interface PagoForm { monto_abonado: string; metodo_pago: string; observaciones: string }
 
 export function useTesoreriaCuotas() {
   const [cuotas, setCuotas] = useState<Cuota[]>([]);
+  const [resumen, setResumen] = useState<ResumenMes | null>(null);
   const [talleres, setTalleres] = useState<TallerOption[]>([]);
   const [filtroTaller, setFiltroTaller] = useState('');
   const [filtroMes, setFiltroMes] = useState(new Date().getMonth() + 1);
   const [filtroAnio, setFiltroAnio] = useState(new Date().getFullYear());
   const [filtroEstado, setFiltroEstado] = useState('');
+  const [filtroConcepto, setFiltroConcepto] = useState('');
   const [loadingPage, setLoadingPage] = useState(true);
   const [loadingCuotas, setLoadingCuotas] = useState(false);
   const [loadingAction, setLoadingAction] = useState(false);
@@ -28,37 +30,50 @@ export function useTesoreriaCuotas() {
     api.get('/talleres?activo=true').then(r => setTalleres(r.data.data || [])).catch(() => { });
   }, []);
 
+  /** El panel del mes: cuánto se espera, cuánto entró y qué hay para revisar. */
+  const fetchResumen = useCallback(async () => {
+    try {
+      const { data } = await api.get('/cuotas/mes', { params: { mes: filtroMes, anio: filtroAnio } });
+      setResumen(data.data ?? null);
+    } catch { setResumen(null); }
+  }, [filtroMes, filtroAnio]);
+
   const fetchCuotas = useCallback(async () => {
     setLoadingCuotas(true);
     setErrorCarga('');
+    fetchResumen();
     try {
       const params: Record<string, string | number> = { mes: filtroMes, anio: filtroAnio };
       if (filtroTaller) params.taller_id = filtroTaller;
       if (filtroEstado) params.estado = filtroEstado;
+      if (filtroConcepto) params.concepto = filtroConcepto;
       const { data } = await api.get('/cuotas', { params });
       setCuotas(data.data || []);
     } catch (err) {
       setCuotas([]);
       setErrorCarga(getErrorMessage(err, 'No se pudieron cargar las cuotas.'));
     } finally { setLoadingPage(false); setLoadingCuotas(false); }
-  }, [filtroTaller, filtroMes, filtroAnio, filtroEstado]);
+  }, [filtroTaller, filtroMes, filtroAnio, filtroEstado, filtroConcepto, fetchResumen]);
 
   const paginatedCuotas = cuotas.slice((page - 1) * pageSize, page * pageSize);
 
-  const handleGenerarMasivo = async () => {
+  /**
+   * Las cuotas se generan solas (todos los días y al inscribir a alguien). Este botón genera
+   * en el momento lo que falte: sirve si se cargaron inscripciones tarde o para adelantar el mes que viene.
+   */
+  const handleActualizar = async () => {
     const periodo = `${MESES[filtroMes]} ${filtroAnio}`;
-    // Generar es masivo (todos los talleres) y no se deshace con un click: se confirma el período
     const confirmed = await showConfirm({
-      title: `Generar cuotas de ${periodo}`,
-      message: `Se van a generar las cuotas de ${periodo} para todos los alumnos inscriptos en talleres activos, con el precio y las becas vigentes. Las que ya existen no se modifican.`,
-      confirmText: 'Generar cuotas',
+      title: `Actualizar las cuotas de ${periodo}`,
+      message: `Se van a generar las cuotas de ${periodo} que todavía falten, con los precios y los descuentos de hoy. Las que ya existen no se modifican.`,
+      confirmText: 'Actualizar',
     });
     if (!confirmed) return;
 
     setLoadingAction(true);
     try {
-      const { data } = await api.post('/cuotas/generar-masivo', { mes: filtroMes, anio: filtroAnio });
-      const generadas = data.data?.totalGeneradas ?? 0;
+      const { data } = await api.post('/cuotas/mes/actualizar', { mes: filtroMes, anio: filtroAnio });
+      const generadas = data.data?.generadas ?? 0;
       if (generadas > 0) useToastStore.getState().success('Cuotas generadas', data.message);
       else useToastStore.getState().info('Sin cuotas nuevas', data.message);
       setPage(1);
@@ -130,14 +145,15 @@ export function useTesoreriaCuotas() {
   };
 
   return {
-    cuotas, paginatedCuotas, talleres,
+    cuotas, paginatedCuotas, talleres, resumen,
     filtroTaller, setFiltroTaller,
     filtroMes, setFiltroMes,
     filtroAnio, setFiltroAnio,
     filtroEstado, setFiltroEstado,
+    filtroConcepto, setFiltroConcepto,
     loadingPage, loadingCuotas, loadingAction, errorCarga,
     page, setPage, pageSize, setPageSize,
     fetchCuotas,
-    handleGenerarMasivo, handleRegistrarPago, handleAnularPago, handleAnularCuota,
+    handleActualizar, handleRegistrarPago, handleAnularPago, handleAnularCuota,
   };
 }

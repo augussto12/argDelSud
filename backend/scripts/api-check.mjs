@@ -1,10 +1,13 @@
-// Chequeo de regresión de la API: ~225 pruebas sobre auth, permisos, alumnos, familias, talleres,
-// cuotas, pagos, becas, asistencia, usuarios, métricas, vista del profesor, portal del socio,
-// tesorería y roles configurables.
+// Chequeo de regresión de la API: ~330 pruebas sobre auth, permisos, alumnos, familias, grupos,
+// disciplinas, precios, cuotas, pagos, descuentos y becas, asistencia, usuarios, métricas, vista
+// del profesor, portal del socio, tesorería y roles configurables.
+// (El cálculo de las cuotas tiene además sus propias pruebas, sin base de datos: `npm test`.)
 //
 // ⚠️  CREA Y DESACTIVA DATOS DE PRUEBA (alumnos "Prueba", un taller "Taller Probe", un usuario
-//     probe…@test.com) y genera las cuotas del mes en curso. Correrlo SOLO contra una base de
-//     pruebas, nunca contra la del club.
+//     probe…@test.com), genera las cuotas del mes en curso y, mientras corre, cambia la
+//     configuración de cuotas, la cuota social y el porcentaje de las reglas de descuento (al
+//     terminar los deja como estaban). Correrlo SOLO contra una base de pruebas, nunca contra
+//     la del club.
 //
 // Uso (con el backend levantado y el admin por defecto admin@argdelsud.com / admin123):
 //   node scripts/api-check.mjs                          → http://localhost:3000/api
@@ -74,6 +77,36 @@ check('filtro numérico inválido no rompe (no 500)', r.status !== 500, `status 
 r = await call('GET', '/auditoria?limit=abc&page=xyz');
 check('auditoría con paginación inválida no rompe', r.status === 200, `status ${r.status}`);
 
+// ─── Preparación: reglas de cuotas conocidas ───
+// Las pruebas no pueden depender de cómo esté configurada la base: se fijan las opciones y se
+// deja la cuota social en $0. Al final se restaura todo (ver "Limpieza").
+const mm = String(mes).padStart(2, '0');
+const cfgOriginal = (await call('GET', '/cuotas/configuracion')).json.data;
+const CFG_PRUEBA = {
+  generacion_automatica: false, dia_vencimiento: 28, combinacion: 'mayor', redondeo: 1,
+  hermano_paga_completo: 'mayor_cuota', social_por: 'socio', mostrar_social_familias: false,
+  alta_dia_corte: null, alta_porcentaje: 100,
+};
+r = await call('PUT', '/cuotas/configuracion', CFG_PRUEBA);
+check('guardar la configuración de cuotas', r.status === 200 && r.json.data.generacion_automatica === false && r.json.data.dia_vencimiento === 28, `status ${r.status} ${r.json.message || ''}`);
+r = await call('PUT', '/cuotas/configuracion', { dia_vencimiento: 31 });
+check('un día de vencimiento que no existe todos los meses se rechaza', r.status === 400, `status ${r.status}`);
+const preciosDePrueba = [];
+r = await call('POST', '/precios', { concepto: 'social', monto: 0, vigente_desde: `${anio}-${mm}` });
+check('cargar el precio de la cuota social', r.status === 201, `status ${r.status} ${r.json.message || ''}`);
+if (r.json.data?.id) preciosDePrueba.push(r.json.data.id);
+const tiposDescuento = (await call('GET', '/descuentos/tipos')).json.data || [];
+const tipoBeca = tiposDescuento.find(t => t.clase === 'beca' && t.activo);
+const tipoHermano = tiposDescuento.find(t => t.clase === 'regla_hermano');
+const tipoComision = tiposDescuento.find(t => t.clase === 'condicion' && t.nombre === 'Comisión directiva');
+const reglaSegunda = tiposDescuento.find(t => t.clase === 'regla_segunda_actividad');
+check('vienen cargados los tipos de descuento: las dos reglas, comisión directiva y beca',
+  !!tipoBeca && !!tipoHermano && !!tipoComision && !!reglaSegunda, `tipos=${tiposDescuento.map(t => t.nombre)}`);
+// Las reglas, en los valores con los que vienen (al final se dejan como estaban)
+if (tipoHermano) await call('PUT', `/descuentos/tipos/${tipoHermano.id}`, { porcentaje: 50, alcanza_social: false, activo: true, escalas: [] });
+if (reglaSegunda) await call('PUT', `/descuentos/tipos/${reglaSegunda.id}`, { porcentaje: 0, alcanza_social: false, activo: true, escalas: [] });
+if (tipoComision) await call('PUT', `/descuentos/tipos/${tipoComision.id}`, { porcentaje: 100, alcanza_social: false, activo: true });
+
 // ─── Alumnos ───
 r = await call('POST', '/alumnos', { nombre: 'Prueba', apellido: 'Uno', dni: '9' + uniq, fecha_nacimiento: '2012-05-10' });
 check('crear alumno', r.status === 201, `status ${r.status}`);
@@ -136,31 +169,48 @@ r = await call('POST', `/talleres/${taller.id}/inscribir`, { alumno_id: alumnoC.
 check('cupo lleno devuelve 409', r.status === 409, `status ${r.status}`);
 
 // ─── Cuotas ───
+// Con la generación automática apagada, inscribir no genera nada: se generan al actualizar el mes.
 // Alumno B se desactiva: no debería recibir cuotas nuevas
 await call('DELETE', `/alumnos/${alumnoB.id}`);
-r = await call('POST', '/cuotas/generar-masivo', { mes, anio });
-check('generar cuotas masivo', r.status === 201, `status ${r.status} ${r.json.message}`);
+r = await call('GET', `/cuotas?taller_id=${taller.id}&mes=${mes}&anio=${anio}`);
+check('con la generación automática apagada, inscribir no genera cuotas', r.status === 200 && r.json.data.length === 0, `cuotas=${r.json.data?.length}`);
+r = await call('POST', '/cuotas/mes/actualizar', { mes, anio });
+check('actualizar el mes genera las cuotas que faltan', r.status === 201 && r.json.data.generadas >= 1 && typeof r.json.message === 'string', `status ${r.status} ${r.json.message}`);
 r = await call('GET', `/cuotas?taller_id=${taller.id}&mes=${mes}&anio=${anio}`);
 const cuotasTaller = r.json.data || [];
-check('alumno desactivado no recibe cuota nueva', cuotasTaller.length === 1 && cuotasTaller[0].inscripcion.alumno.id === alumnoA.id, `cuotas generadas: ${cuotasTaller.length}`);
-const cuotaA = cuotasTaller.find(c => c.inscripcion.alumno.id === alumnoA.id);
+check('alumno desactivado no recibe cuota nueva', cuotasTaller.length === 1 && cuotasTaller[0].alumno.id === alumnoA.id, `cuotas generadas: ${cuotasTaller.length}`);
+const cuotaA = cuotasTaller.find(c => c.alumno.id === alumnoA.id);
+check('la cuota nace con el precio del grupo, su concepto, su descripción y su vencimiento',
+  Number(cuotaA?.monto_final) === 10000 && cuotaA.concepto === 'actividad' && cuotaA.descripcion === tallerBase.nombre && /^\d{4}-\d{2}-\d{2}/.test(cuotaA.vencimiento || ''),
+  `monto=${cuotaA?.monto_final} concepto=${cuotaA?.concepto} desc=${cuotaA?.descripcion} vence=${cuotaA?.vencimiento}`);
 
-r = await call('POST', '/cuotas/generar-masivo', { mes, anio });
-check('generar masivo dos veces no duplica', r.status === 201 && r.json.data.totalGeneradas === 0, `generadas ${r.json.data?.totalGeneradas}`);
+r = await call('POST', '/cuotas/mes/actualizar', {});
+check('actualizar dos veces no duplica (y sin mes ni año es el mes en curso)', r.status === 201 && r.json.data.generadas === 0 && r.json.data.mes === mes, `generadas ${r.json.data?.generadas}`);
+r = await call('POST', '/cuotas/mes/actualizar', { mes });
+check('mes sin año se rechaza', r.status === 400, `status ${r.status}`);
+r = await call('POST', '/cuotas/mes/actualizar', { mes, anio: anio + 2 });
+check('no se generan cuotas más allá del mes que viene', r.status === 400, `status ${r.status}`);
+r = await call('GET', '/cuotas/mes');
+check('el panel del mes informa lo esperado y lo cobrado', r.status === 200 && r.json.data.cuotas >= 1 && r.json.data.esperado >= 10000 && Array.isArray(r.json.data.por_concepto) && r.json.data.generacion_automatica === false,
+  `status ${r.status} cuotas=${r.json.data?.cuotas}`);
 
 // Beca con aplicar a cuota actual
-r = await call('POST', '/becas', { inscripcion_id: inscA.id, porcentaje_descuento: 50, motivo: 'probe', fecha_inicio: `${anio}-01-01`, fecha_fin: `${anio}-12-31`, aplicar_cuota_actual: true });
-check('crear beca', r.status === 201, `status ${r.status}`);
+const becaBase = { tipo_descuento_id: tipoBeca?.id, inscripcion_id: inscA.id, motivo: 'probe', fecha_inicio: `${anio}-01-01`, fecha_fin: `${anio}-12-31` };
+r = await call('POST', '/descuentos', { ...becaBase, porcentaje: 50, aplicar_cuota_actual: true });
+check('otorgar una beca', r.status === 201 && r.json.data.estado !== 'inactivo' && r.json.data.alumno?.id === alumnoA.id, `status ${r.status} ${r.json.message || ''}`);
 const beca = r.json.data;
 check('"aplicar a la cuota actual" realmente recalcula la cuota', r.json.cuotaActualizada === true, `cuotaActualizada=${r.json.cuotaActualizada}`);
 r = await call('GET', `/cuotas/${cuotaA.id}`);
-check('cuota quedó con 50% de descuento', Number(r.json.data.monto_final) === 5000, `monto_final=${r.json.data.monto_final}`);
+check('cuota quedó con 50% de descuento y la frase que lo explica', Number(r.json.data.monto_final) === 5000 && r.json.data.descuento_detalle === 'Beca 50 %' && r.json.data.tipoDescuento?.id === tipoBeca.id,
+  `monto_final=${r.json.data.monto_final} detalle=${r.json.data.descuento_detalle}`);
 r = await call('GET', `/familias/${alumnoA.familia.id}`);
-check('la ficha de la familia muestra lo que debe', r.status === 200 && r.json.data.cuenta?.deuda === 5000 && r.json.data.cuenta.cuotasPendientes === 1 && r.json.data.cuenta.alDia === true && r.json.data.cuotas.length === 1,
+check('la ficha de la familia muestra lo que debe', r.status === 200 && r.json.data.cuenta?.deuda === 5000 && r.json.data.cuenta.cuotasPendientes === 1 && r.json.data.cuenta.alDia === true && r.json.data.cuotas.length === 1 && r.json.data.cuotas[0].descuento_detalle === 'Beca 50 %',
   `status ${r.status} cuenta=${JSON.stringify(r.json.data?.cuenta)}`);
 
-r = await call('POST', '/becas', { inscripcion_id: inscA.id, porcentaje_descuento: 10, fecha_inicio: `${anio}-12-31`, fecha_fin: `${anio}-01-01` });
+r = await call('POST', '/descuentos', { ...becaBase, porcentaje: 10, fecha_inicio: `${anio}-12-31`, fecha_fin: `${anio}-01-01` });
 check('beca con fecha fin < inicio se rechaza', r.status === 400, `status ${r.status}`);
+r = await call('POST', '/descuentos', { ...becaBase, porcentaje: 10 });
+check('la misma beca dos veces sobre la misma actividad se rechaza (409)', r.status === 409, `status ${r.status}`);
 
 // Pagos
 const saldoActual = Number((await call('GET', `/cuotas/${cuotaA.id}`)).json.data.monto_final);
@@ -347,8 +397,12 @@ const tkProfe = r.json.token;
 check('login del profesor', r.status === 200);
 r = await call('GET', '/cuotas', undefined, tkProfe);
 check('profesor NO puede ver cuotas/tesorería', r.status === 403, `status ${r.status}`);
-r = await call('GET', '/becas', undefined, tkProfe);
-check('profesor NO puede ver becas', r.status === 403, `status ${r.status}`);
+r = await call('GET', '/descuentos', undefined, tkProfe);
+check('profesor NO puede ver descuentos ni becas', r.status === 403, `status ${r.status}`);
+r = await call('GET', '/precios', undefined, tkProfe);
+check('profesor NO puede ver la tabla de precios', r.status === 403, `status ${r.status}`);
+r = await call('POST', '/actividades/disciplinas', { nombre: 'No debería ' + uniq }, tkProfe);
+check('profesor NO puede crear disciplinas', r.status === 403, `status ${r.status}`);
 r = await call('GET', '/talleres?activo=true', undefined, tkProfe);
 check('profesor puede ver talleres', r.status === 200, `status ${r.status}`);
 
@@ -397,7 +451,7 @@ check('profesor ve solo su taller', r.status === 200 && r.json.data.length === 1
 r = await call('GET', '/alumnos', undefined, tkProfe);
 check('profesor ve solo a sus alumnos', r.status === 200 && r.json.data.length === 1 && r.json.data[0].id === alumnoA.id, `ve ${JSON.stringify(r.json.data?.map(a => a.id))}`);
 r = await call('GET', `/alumnos/${alumnoA.id}`, undefined, tkProfe);
-check('profesor abre la ficha de su alumno, sin cuotas ni becas', r.status === 200 && r.json.data.inscripciones.length === 1 && !('cuotas' in r.json.data.inscripciones[0]) && !('becas' in r.json.data.inscripciones[0]), `status ${r.status}`);
+check('profesor abre la ficha de su alumno, sin cuotas ni descuentos', r.status === 200 && r.json.data.inscripciones.length === 1 && !('cuotas' in r.json.data.inscripciones[0]) && !('descuentos' in r.json.data.inscripciones[0]), `status ${r.status}`);
 r = await call('GET', `/alumnos/${alumnoC.id}`, undefined, tkProfe);
 check('profesor sigue sin ver a un alumno de otro curso (404)', r.status === 404, `status ${r.status}`);
 r = await call('POST', '/asistencias', { taller_id: taller.id, fecha: hoyAR, asistencias: [{ alumno_id: alumnoA.id, presente: true }] }, tkProfe);
@@ -455,7 +509,7 @@ r = await call('GET', '/portal/resumen', undefined, tkSocio);
 check('el socio ve solo a su alumno', r.status === 200 && r.json.data.alumnos.length === 1 && r.json.data.alumnos[0].id === alumnoA.id, `alumnos=${JSON.stringify(r.json.data?.alumnos?.map(a => a.id))}`);
 const carnetToken = r.json.data?.alumnos?.[0]?.carnetToken;
 
-for (const ruta of ['/alumnos', '/familias', `/familias/${famA}`, '/profesores', '/talleres', '/mis-cursos', '/cuotas', '/cuotas/deudores', '/becas', '/usuarios', '/dashboard/stats', '/metricas', '/auditoria', `/asistencias/taller/${taller.id}?fecha=${hoyAR}`, '/portal-admin/accesos']) {
+for (const ruta of ['/alumnos', '/familias', `/familias/${famA}`, '/profesores', '/talleres', '/mis-cursos', '/cuotas', '/cuotas/deudores', '/cuotas/mes', '/cuotas/configuracion', `/cuotas/familia/${famA}/calculo`, '/descuentos', '/descuentos/tipos', '/precios', '/actividades/estructura', '/usuarios', '/dashboard/stats', '/metricas', '/auditoria', `/asistencias/taller/${taller.id}?fecha=${hoyAR}`, '/portal-admin/accesos']) {
   r = await call('GET', ruta, undefined, tkSocio);
   check(`socio NO puede leer ${ruta.split('?')[0]}`, r.status === 403, `status ${r.status}`);
 }
@@ -644,6 +698,289 @@ if (cajaNueva?.id) await call('PUT', `/tesoreria/cajas/${cajaNueva.id}`, { activ
 r = await call('POST', '/tesoreria/movimientos', { tipo: 'egreso', monto: 100, cuenta_id: ctaNueva?.id, caja_id: cajaEf.id });
 check('no se carga un movimiento en una cuenta dada de baja (400)', r.status === 400, `status ${r.status}`);
 
+// ─── Actividades: disciplinas, niveles, sedes y grupos ───
+// Lo único que se crea es el grupo (el "taller" de siempre); disciplina, nivel y categoría lo ordenan.
+r = await call('POST', '/actividades/disciplinas', { nombre: 'Fútbol probe ' + uniq, niveles: ['Liga', 'Preliga'] });
+check('crear una disciplina con sus niveles en un paso', r.status === 201 && r.json.data.niveles.length === 2 && r.json.data.niveles[0].nombre === 'Liga', `status ${r.status} ${r.json.message || ''}`);
+const disc = r.json.data;
+const nivLiga = disc?.niveles[0];
+const nivPre = disc?.niveles[1];
+r = await call('POST', '/actividades/disciplinas', { nombre: 'Fútbol probe ' + uniq });
+check('una disciplina repetida devuelve 409', r.status === 409, `status ${r.status}`);
+r = await call('POST', '/actividades/disciplinas', { nombre: 'Otra probe ' + uniq });
+const discOtra = r.json.data;
+r = await call('POST', `/actividades/disciplinas/${disc.id}/niveles`, { nombre: 'Academia' });
+check('agregar un nivel a una disciplina: queda último', r.status === 201 && r.json.data.orden === 3, `status ${r.status} orden=${r.json.data?.orden}`);
+const nivAcad = r.json.data;
+r = await call('POST', '/actividades/sedes', { nombre: 'Sede probe ' + uniq, direccion: '' });
+check('crear una sede', r.status === 201 && r.json.data.direccion === null, `status ${r.status}`);
+const sede = r.json.data;
+
+const grupoBase = { cupo_maximo: 20, profesor_id: profe.id, fecha_inicio: `${anio}-01-01`, dias: [{ dia_id: 2, hora_inicio: '18:00', hora_fin: '19:00' }] };
+r = await call('POST', '/talleres', { ...grupoBase, nombre: 'Liga 2012 probe ' + uniq, nivel_id: nivLiga.id, anio_desde: 2012, sede_id: sede.id });
+check('crear un grupo con nivel, categoría y sede: sin fecha de fin y sin precio propio',
+  r.status === 201 && r.json.data.disciplina?.id === disc.id && r.json.data.nivel?.id === nivLiga.id && r.json.data.anio_hasta === 2012 && r.json.data.fecha_fin === null && r.json.data.precio_vigente === null && r.json.data.sede?.id === sede.id,
+  `status ${r.status} ${JSON.stringify(r.json).slice(0, 160)}`);
+const grupoLiga = r.json.data;
+r = await call('POST', '/talleres', { ...grupoBase, nombre: 'Preliga 2013 probe ' + uniq, disciplina_id: disc.id, nivel_id: nivPre.id, anio_desde: 2013, anio_hasta: 2014 });
+const grupoPre = r.json.data;
+r = await call('POST', '/talleres', { ...grupoBase, nombre: 'Arqueros probe ' + uniq, disciplina_id: disc.id, complementario: true });
+const grupoArq = r.json.data;
+check('crear un grupo de otro nivel y uno complementario', grupoPre?.id > 0 && grupoArq?.complementario === true, `pre=${grupoPre?.id} arq=${grupoArq?.complementario}`);
+r = await call('POST', '/talleres', { ...grupoBase, nombre: 'Cruzado probe ' + uniq, disciplina_id: discOtra.id, nivel_id: nivLiga.id });
+check('un nivel de otra disciplina se rechaza', r.status === 400, `status ${r.status}`);
+r = await call('POST', '/talleres', { ...grupoBase, nombre: 'Al revés probe ' + uniq, disciplina_id: disc.id, anio_desde: 2015, anio_hasta: 2012 });
+check('categoría con el año «hasta» anterior al «desde» se rechaza', r.status === 400, `status ${r.status}`);
+r = await call('PUT', `/actividades/disciplinas/${disc.id}`, { activo: false });
+check('no se da de baja una disciplina con grupos activos', r.status === 400, `status ${r.status}`);
+r = await call('PUT', `/actividades/niveles/${nivAcad.id}`, { activo: false });
+check('un nivel sin grupos se da de baja (y no se borra)', r.status === 200 && r.json.data.activo === false, `status ${r.status}`);
+r = await call('GET', '/actividades/estructura');
+const discLeida = r.json.data?.disciplinas.find(d => d.id === disc.id);
+check('la estructura informa los niveles (también los dados de baja) y cuántos grupos tiene cada uno',
+  r.status === 200 && discLeida?.grupos === 3 && discLeida.niveles.length === 3 && discLeida.niveles.find(n => n.id === nivLiga.id)?.grupos === 1 && discLeida.niveles.find(n => n.id === nivAcad.id)?.activo === false,
+  `grupos=${discLeida?.grupos} niveles=${discLeida?.niveles.length}`);
+r = await call('PUT', `/actividades/disciplinas/${disc.id}`, { cuenta_id: ctaIngreso.id });
+check('una disciplina puede tener su cuenta de ingreso en tesorería', r.status === 200 && r.json.data.cuenta_id === ctaIngreso.id, `status ${r.status}`);
+r = await call('PUT', `/actividades/disciplinas/${disc.id}`, { cuenta_id: ctaEgreso.id });
+check('la cuenta de una disciplina tiene que ser de ingreso', r.status === 400, `status ${r.status}`);
+
+// ─── Precios con vigencia ───
+const sig = new Date(anio, mes, 1);
+const mesSig = `${sig.getFullYear()}-${String(sig.getMonth() + 1).padStart(2, '0')}`;
+const leerGrupo = async (id) => (await call('GET', `/talleres/${id}`)).json.data;
+const historialDe = async (nivelId) => (await call('GET', `/precios/historial?nivel_id=${nivelId}`)).json.data || [];
+
+r = await call('POST', '/precios', { concepto: 'actividad', nivel_id: nivLiga.id, monto: 40000, vigente_desde: `${anio}-${mm}` });
+check('cargar el precio de un nivel', r.status === 201, `status ${r.status} ${r.json.message || ''}`);
+let grupoLeido = await leerGrupo(grupoLiga.id);
+check('el grupo hereda el precio de su nivel', grupoLeido.precio_vigente === 40000 && grupoLeido.precio_origen === 'nivel' && grupoLeido.precio_propio === null, `precio=${grupoLeido.precio_vigente} origen=${grupoLeido.precio_origen}`);
+r = await call('POST', '/precios', { concepto: 'actividad', disciplina_id: disc.id, monto: 30000, vigente_desde: `${anio}-${mm}-15` });
+check('cargar el precio de una disciplina: rige desde el día 1 de ese mes', r.status === 201 && String(r.json.data.vigente_desde).startsWith(`${anio}-${mm}-01`), `status ${r.status} desde=${r.json.data?.vigente_desde}`);
+grupoLeido = await leerGrupo(grupoPre.id);
+check('sin precio en su nivel, el grupo hereda el de la disciplina', grupoLeido.precio_vigente === 30000 && grupoLeido.precio_origen === 'disciplina', `precio=${grupoLeido.precio_vigente} origen=${grupoLeido.precio_origen}`);
+r = await call('PUT', `/talleres/${grupoLiga.id}`, { precio: 45000 });
+check('precio propio de un grupo: pisa al del nivel', r.status === 200 && r.json.data.precio_vigente === 45000 && r.json.data.precio_origen === 'grupo', `status ${r.status} precio=${r.json.data?.precio_vigente}`);
+r = await call('PUT', `/talleres/${grupoLiga.id}`, { precio: null });
+check('quitarle el precio propio: vuelve a heredar', r.status === 200 && r.json.data.precio_vigente === 40000 && r.json.data.precio_origen === 'nivel', `precio=${r.json.data?.precio_vigente} origen=${r.json.data?.precio_origen}`);
+
+r = await call('POST', '/precios', { concepto: 'actividad', nivel_id: nivLiga.id, monto: 50000, vigente_desde: mesSig });
+const precioFuturo = r.json.data;
+grupoLeido = await leerGrupo(grupoLiga.id);
+r = await call('GET', '/precios');
+const filaLiga = r.json.data?.disciplinas.find(d => d.id === disc.id)?.niveles.find(n => n.id === nivLiga.id);
+check('un aumento con fecha futura queda cargado y no cambia el precio de hoy',
+  grupoLeido.precio_vigente === 40000 && filaLiga?.precio.vigente?.monto === 40000 && filaLiga.precio.proximo?.monto === 50000 && filaLiga.grupos[0]?.efectivo === 40000,
+  `hoy=${grupoLeido.precio_vigente} proximo=${filaLiga?.precio.proximo?.monto}`);
+r = await call('PATCH', `/precios/${precioFuturo.id}/anular`);
+check('anular un precio (baja lógica)', r.status === 200, `status ${r.status}`);
+let historial = await historialDe(nivLiga.id);
+check('el historial conserva el precio anulado', historial.length === 2 && historial.some(p => p.id === precioFuturo.id && p.activo === false), `filas=${historial.length}`);
+
+const aumento = { porcentaje: 10, vigente_desde: mesSig, redondeo: 1000, disciplina_id: disc.id };
+r = await call('POST', '/precios/aumento', aumento);
+const cambioLiga = r.json.data?.cambios.find(c => c.nombre === `${disc.nombre} · Liga`);
+check('aumentar una disciplina un 10 %: muestra el antes y el después sin cargarlo',
+  r.status === 200 && r.json.data.aplicado === false && r.json.data.cambios.length === 2 && cambioLiga?.actual === 40000 && cambioLiga.nuevo === 44000 && (await historialDe(nivLiga.id)).length === 2,
+  `status ${r.status} cambios=${JSON.stringify(r.json.data?.cambios)}`);
+r = await call('POST', '/precios/aumento', { ...aumento, aplicar: true });
+historial = await historialDe(nivLiga.id);
+check('aplicar el aumento lo deja cargado para el mes que viene', r.status === 201 && historial.some(p => p.activo && Number(p.monto) === 44000 && String(p.vigente_desde).startsWith(mesSig)) && (await leerGrupo(grupoLiga.id)).precio_vigente === 40000,
+  `status ${r.status} historial=${historial.map(p => `${p.monto}${p.activo ? '' : '(anulado)'}`)}`);
+r = await call('POST', '/precios/aumento', { ...aumento, aplicar: true });
+historial = await historialDe(nivLiga.id);
+check('repetir el mismo aumento lo corrige, no lo aplica dos veces', historial.filter(p => p.activo && String(p.vigente_desde).startsWith(mesSig)).length === 1 && historial.some(p => p.activo && Number(p.monto) === 44000) && !historial.some(p => Number(p.monto) === 48000),
+  `historial=${historial.map(p => `${p.monto}${p.activo ? '' : '(anulado)'}`)}`);
+r = await call('POST', '/precios/aumento', { porcentaje: 10, vigente_desde: mesSig });
+check('el aumento general incluye la cuota social y los precios de todas las disciplinas', r.status === 200 && r.json.data.aplicado === false && r.json.data.cambios.length >= 2, `cambios=${r.json.data?.cambios?.length}`);
+
+r = await call('POST', '/precios', { concepto: 'actividad', nivel_id: nivLiga.id, disciplina_id: disc.id, monto: 1, vigente_desde: mesSig });
+check('un precio con dos destinos se rechaza', r.status === 400, `status ${r.status}`);
+r = await call('POST', '/precios', { concepto: 'actividad', nivel_id: nivLiga.id, monto: -5, vigente_desde: mesSig });
+check('un precio negativo se rechaza', r.status === 400, `status ${r.status}`);
+r = await call('GET', '/precios/historial');
+check('el historial pide de qué precio', r.status === 400, `status ${r.status}`);
+
+// ─── Generación automática, hermanos y descuentos ───
+// De acá en adelante la generación automática está prendida y hay cuota social ($ 7.000).
+await call('PUT', '/cuotas/configuracion', { generacion_automatica: true });
+r = await call('POST', '/precios', { concepto: 'social', monto: 7000, vigente_desde: `${anio}-${mm}` });
+if (r.json.data?.id) preciosDePrueba.push(r.json.data.id);
+
+const apeH = 'Hnos' + uniq;
+r = await call('POST', '/alumnos', { nombre: 'Santino', apellido: apeH, dni: '41' + uniq, fecha_nacimiento: '2012-03-03', familia_nueva: { responsable: { nombre: 'Laura ' + apeH, telefono: '2235' + uniq } } });
+const h1 = r.json.data;
+const famH = h1?.familia?.id;
+const cuotasDe = async (alumnoId, concepto = 'actividad') => (await call('GET', `/cuotas?alumno_id=${alumnoId}&mes=${mes}&anio=${anio}&concepto=${concepto}`)).json.data || [];
+let socialH1 = (await cuotasDe(h1.id, 'social'))[0];
+check('con cuota social, al dar de alta un socio nace su cuota social del mes',
+  Number(socialH1?.monto_final) === 7000 && socialH1.inscripcion === null && socialH1.descripcion === 'Cuota social' && (await cuotasDe(h1.id)).length === 0, `social=${socialH1?.monto_final}`);
+r = await call('POST', '/alumnos', { nombre: 'Felipe', apellido: apeH, dni: '42' + uniq, fecha_nacimiento: '2013-06-06', familia_id: famH });
+const h2 = r.json.data;
+
+r = await call('POST', `/talleres/${grupoLiga.id}/inscribir`, { alumno_id: h1.id });
+check('al inscribir a un socio nace su cuota del mes', r.status === 201 && r.json.cuotasGeneradas === 1, `status ${r.status} generadas=${r.json.cuotasGeneradas}`);
+r = await call('POST', `/talleres/${grupoPre.id}/inscribir`, { alumno_id: h2.id });
+const inscH2 = r.json.data;
+let cH1 = (await cuotasDe(h1.id))[0];
+let cH2 = (await cuotasDe(h2.id))[0];
+check('entre hermanos, el de la cuota más alta paga completo', Number(cH1?.monto_final) === 40000 && !cH1.descuento_detalle && cH1.descripcion === `${disc.nombre} · ${grupoLiga.nombre}`, `monto=${cH1?.monto_final} desc=${cH1?.descripcion}`);
+check('el hermano nace con su descuento y la frase que lo explica',
+  Number(cH2?.monto_final) === 15000 && Number(cH2.descuento_aplicado) === 15000 && cH2.descuento_detalle === 'Hermano 50 %. Paga completo: Santino', `monto=${cH2?.monto_final} detalle=${cH2?.descuento_detalle}`);
+r = await call('POST', `/talleres/${grupoArq.id}/inscribir`, { alumno_id: h1.id });
+check('un grupo complementario no genera otra cuota', r.status === 201 && r.json.cuotasGeneradas === 0, `generadas=${r.json.cuotasGeneradas}`);
+
+r = await call('GET', `/cuotas/familia/${famH}/calculo`);
+check('el cálculo de la familia coincide con lo generado: nada para cambiar',
+  r.status === 200 && r.json.data.total === 69000 && r.json.data.cuotas.length === 4 && r.json.data.cambios.length === 0 && r.json.data.faltan.length === 0, `status ${r.status} total=${r.json.data?.total}`);
+r = await call('GET', `/cuotas/familia/${famH}/calculo?alumno_id=${h2.id}&taller_id=${taller.id}`);
+check('vista previa «¿y si además se inscribe en…?»: suma esa cuota sin generar nada',
+  r.json.data?.faltan.length === 1 && r.json.data.total === 74000 && (await cuotasDe(h2.id)).length === 1, `total=${r.json.data?.total} faltan=${r.json.data?.faltan?.length}`);
+
+// Cambia una regla: lo ya generado no se mueve hasta recalcular
+await call('PUT', `/descuentos/tipos/${tipoHermano.id}`, { porcentaje: 40 });
+r = await call('GET', `/cuotas/familia/${famH}/calculo`);
+check('si cambia una regla, la cuota generada no cambia sola: queda para recalcular',
+  r.json.data?.cambios.length === 1 && r.json.data.cambios[0].actual.monto_final === 15000 && r.json.data.cambios[0].nuevo.monto_final === 18000 && Number((await cuotasDe(h2.id))[0].monto_final) === 15000,
+  `cambios=${JSON.stringify(r.json.data?.cambios?.map(c => [c.actual.monto_final, c.nuevo.monto_final]))}`);
+r = await call('POST', `/cuotas/familia/${famH}/recalcular`, {});
+cH2 = (await cuotasDe(h2.id))[0];
+check('recalcular aplica la regla nueva a las cuotas pendientes', r.status === 200 && r.json.data.actualizadas === 1 && Number(cH2.monto_final) === 18000 && cH2.descuento_detalle.startsWith('Hermano 40 %'), `status ${r.status} monto=${cH2.monto_final}`);
+await call('PUT', `/descuentos/tipos/${tipoHermano.id}`, { porcentaje: 50 });
+r = await call('POST', `/cuotas/familia/${famH}/recalcular`, {});
+check('recalcular sin nada que cambiar lo dice', (await call('POST', `/cuotas/familia/${famH}/recalcular`, {})).json.data.actualizadas === 0 && r.json.data.actualizadas === 1, `actualizadas=${r.json.data?.actualizadas}`);
+
+r = await call('PUT', `/descuentos/tipos/${tipoHermano.id}`, { escalas: [{ posicion_desde: 3, porcentaje: 75 }] });
+r = await call('GET', '/descuentos/tipos');
+check('escala de la regla de hermanos: otro porcentaje desde el tercero', r.json.data.find(t => t.id === tipoHermano.id)?.escalas[0]?.porcentaje === 75, `escalas=${JSON.stringify(r.json.data.find(t => t.id === tipoHermano.id)?.escalas)}`);
+await call('PUT', `/descuentos/tipos/${tipoHermano.id}`, { escalas: [] });
+r = await call('PUT', `/descuentos/tipos/${tipoBeca.id}`, { escalas: [{ posicion_desde: 3, porcentaje: 10 }] });
+check('solo las reglas automáticas tienen escalas', r.status === 400, `status ${r.status}`);
+
+// Se cobran la cuota de fútbol y la social del mayor
+r = await call('POST', '/cuotas/pagos', { cuota_id: cH1.id, monto_abonado: 40000, metodo_pago: 'efectivo' });
+r = await call('POST', '/cuotas/pagos', { cuota_id: socialH1.id, monto_abonado: 7000, metodo_pago: 'efectivo' });
+r = await call('GET', `/tesoreria/movimientos?desde=${hoyStr}&hasta=${hoyStr}`);
+const movH = (r.json.data || []).filter(m => (m.descripcion || '').includes(apeH));
+const ctaSocial = tesCfg.cuentas.find(c => c.clave === 'cuota_social');
+check('en tesorería la cuota social entra a su cuenta y la de la actividad a la cuenta de su disciplina',
+  !!ctaSocial && movH.find(m => Number(m.monto) === 7000)?.cuenta.id === ctaSocial.id && movH.find(m => Number(m.monto) === 40000)?.cuenta.id === ctaIngreso.id,
+  `social=${movH.find(m => Number(m.monto) === 7000)?.cuenta.nombre} actividad=${movH.find(m => Number(m.monto) === 40000)?.cuenta.nombre}`);
+
+// Una condición de la familia: comisión directiva al 100 %
+const fechas = { fecha_inicio: `${anio}-01-01`, fecha_fin: `${anio + 1}-12-31` };
+r = await call('POST', '/descuentos', { tipo_descuento_id: tipoComision.id, familia_id: famH, motivo: 'probe', ...fechas, aplicar_cuota_actual: true });
+const condicion = r.json.data;
+cH1 = (await cuotasDe(h1.id))[0];
+cH2 = (await cuotasDe(h2.id))[0];
+check('una condición de la familia deja en $0 las cuotas pendientes de sus hijos',
+  r.status === 201 && r.json.cuotasRecalculadas === 1 && Number(cH2.monto_final) === 0 && cH2.estado === 'pagada' && cH2.descuento_detalle === 'Comisión directiva 100 %',
+  `status ${r.status} recalculadas=${r.json.cuotasRecalculadas} monto=${cH2.monto_final} ${r.json.message || ''}`);
+check('una cuota ya pagada no se recalcula nunca', Number(cH1.monto_final) === 40000 && cH1.estado === 'pagada', `monto=${cH1.monto_final}`);
+const socialH2 = (await cuotasDe(h2.id, 'social'))[0];
+check('la condición no alcanza a la cuota social (salvo que el tipo lo diga)', Number(socialH2?.monto_final) === 7000 && socialH2.estado === 'pendiente', `social=${socialH2?.monto_final}`);
+r = await call('PATCH', `/descuentos/${condicion.id}/desactivar`, { aplicar_cuota_actual: true });
+cH2 = (await cuotasDe(h2.id))[0];
+check('al quitar el descuento, la cuota que había quedado en $0 vuelve a su importe', r.status === 200 && Number(cH2.monto_final) === 15000 && cH2.estado === 'pendiente', `status ${r.status} monto=${cH2.monto_final} estado=${cH2.estado}`);
+
+r = await call('POST', '/descuentos', { tipo_descuento_id: tipoComision.id, inscripcion_id: inscH2.id, ...fechas });
+check('una condición no se asigna a una actividad', r.status === 400, `status ${r.status}`);
+r = await call('POST', '/descuentos', { tipo_descuento_id: tipoBeca.id, familia_id: famH, porcentaje: 20, motivo: 'x', ...fechas });
+check('una beca no se otorga a toda la familia', r.status === 400, `status ${r.status}`);
+r = await call('POST', '/descuentos', { tipo_descuento_id: tipoBeca.id, alumno_id: h2.id, monto_fijo: 9000, motivo: 'x', ...fechas });
+check('el monto fijo necesita una actividad', r.status === 400, `status ${r.status}`);
+r = await call('POST', '/descuentos', { tipo_descuento_id: tipoBeca.id, inscripcion_id: inscH2.id, porcentaje: 20, monto_fijo: 9000, motivo: 'x', ...fechas });
+check('porcentaje y monto fijo a la vez se rechaza', r.status === 400, `status ${r.status}`);
+r = await call('POST', '/descuentos', { tipo_descuento_id: tipoBeca.id, inscripcion_id: inscH2.id, porcentaje: 20, ...fechas });
+check('una beca sin motivo se rechaza', r.status === 400, `status ${r.status}`);
+r = await call('POST', '/descuentos', { tipo_descuento_id: tipoHermano.id, alumno_id: h2.id, ...fechas });
+check('una regla automática no se asigna a mano', r.status === 400, `status ${r.status}`);
+r = await call('POST', '/descuentos', { tipo_descuento_id: tipoBeca.id, inscripcion_id: inscH2.id, alumno_id: h2.id, porcentaje: 20, motivo: 'x', ...fechas });
+check('un descuento con dos destinos se rechaza', r.status === 400, `status ${r.status}`);
+r = await call('POST', '/descuentos', { tipo_descuento_id: tipoBeca.id, inscripcion_id: inscH2.id, porcentaje: 20, motivo: 'x', fecha_inicio: `${anio}-01-01` });
+check('un descuento sin fecha de fin se rechaza', r.status === 400, `status ${r.status}`);
+
+const en10dias = new Date(Date.now() + 10 * 86400000).toISOString().slice(0, 10);
+r = await call('POST', '/descuentos', { tipo_descuento_id: tipoBeca.id, inscripcion_id: inscH2.id, monto_fijo: 9000, motivo: 'acuerdo probe', fecha_inicio: `${anio}-01-01`, fecha_fin: en10dias, aplicar_cuota_actual: true });
+const becaFija = r.json.data;
+cH2 = (await cuotasDe(h2.id))[0];
+check('beca de monto fijo: pisa a la regla de hermanos', r.status === 201 && Number(cH2.monto_final) === 9000 && cH2.descuento_detalle === 'Beca: paga $ 9.000 por mes', `status ${r.status} monto=${cH2.monto_final} detalle=${cH2.descuento_detalle}`);
+r = await call('GET', '/descuentos?estado=por_vencer');
+check('una beca que vence en menos de 30 días aparece en «vencen pronto»', r.status === 200 && r.json.data.some(d => d.id === becaFija.id && d.estado === 'por_vencer' && d.dias_para_vencer <= 10), `status ${r.status}`);
+r = await call('GET', `/descuentos?familia_id=${famH}&estado=todos`);
+check('descuentos de una familia: los suyos y los de sus socios, también los dados de baja',
+  r.status === 200 && r.json.data.length === 2 && r.json.data.some(d => d.id === condicion.id && d.estado === 'inactivo') && r.json.data.some(d => d.id === becaFija.id && d.familia?.id === famH), `n=${r.json.data?.length}`);
+r = await call('PATCH', `/descuentos/${becaFija.id}`, { monto_fijo: null, porcentaje: 25, aplicar_cuota_actual: true });
+cH2 = (await cuotasDe(h2.id))[0];
+check('editar una beca: de monto fijo a porcentaje', r.status === 200 && r.json.data.porcentaje === 25 && r.json.data.monto_fijo === null && Number(cH2.monto_final) === 22500, `status ${r.status} monto=${cH2.monto_final} ${r.json.message || ''}`);
+r = await call('GET', `/descuentos/socios?search=${apeH}`);
+check('buscar a quién asignarle: socios con su familia y sus actividades', r.status === 200 && r.json.data.length === 2 && r.json.data.find(s => s.id === h1.id)?.inscripciones.length === 2 && r.json.data[0].familia?.id === famH, `n=${r.json.data?.length}`);
+
+r = await call('POST', '/descuentos/tipos', { nombre: 'Convenio probe ' + uniq, clase: 'condicion', porcentaje: 15 });
+check('crear un tipo de descuento propio (un convenio)', r.status === 201, `status ${r.status} ${r.json.message || ''}`);
+const tipoConv = r.json.data;
+r = await call('POST', '/descuentos/tipos', { nombre: 'Sin valor probe ' + uniq, clase: 'condicion' });
+check('una condición sin porcentaje se rechaza', r.status === 400, `status ${r.status}`);
+r = await call('POST', '/descuentos', { tipo_descuento_id: tipoConv.id, alumno_id: h2.id, ...fechas });
+const convAsignado = r.json.data;
+check('una condición también se asigna a un socio solo, con el porcentaje del tipo', r.status === 201 && convAsignado.porcentaje === 15 && convAsignado.destino === 'alumno', `status ${r.status} ${r.json.message || ''}`);
+
+// Cuota social por familia: una sola para todos
+await call('PUT', '/cuotas/configuracion', { social_por: 'familia' });
+r = await call('POST', '/alumnos', { nombre: 'Mateo', apellido: apeH, dni: '43' + uniq, fecha_nacimiento: '2016-01-01', familia_id: famH });
+const h3 = r.json.data;
+check('con cuota social por familia, un hermano nuevo no genera otra', h3?.id > 0 && (await cuotasDe(h3.id, 'social')).length === 0, `status ${r.status}`);
+await call('PUT', '/cuotas/configuracion', { social_por: 'socio' });
+
+// En el portal la familia ve un solo importe por mes
+r = await call('POST', '/portal-admin/accesos', { nombre: 'Familia Hnos', email: `hnos${uniq}@test.com`, password: 'portal1', familia_id: famH });
+const accesoH = r.json.data;
+const tkH = (await call('POST', '/auth/login', { email: `hnos${uniq}@test.com`, password: 'portal1' }, '')).json.token;
+r = await call('GET', `/portal/alumnos/${h1.id}/cuotas`, undefined, tkH);
+check('en el portal la cuota social va sumada a la de la actividad: un solo importe por mes',
+  r.status === 200 && r.json.data.length === 1 && Number(r.json.data[0].monto_final) === 47000 && r.json.data[0].estado === 'pagada' && r.json.data[0].pagos.length === 2, `status ${r.status} filas=${r.json.data?.length} monto=${r.json.data?.[0]?.monto_final}`);
+await call('PUT', '/cuotas/configuracion', { mostrar_social_familias: true });
+r = await call('GET', `/portal/alumnos/${h1.id}/cuotas`, undefined, tkH);
+check('si el club lo decide, el portal muestra la cuota social aparte', r.status === 200 && r.json.data.length === 2, `filas=${r.json.data?.length}`);
+await call('PUT', '/cuotas/configuracion', { mostrar_social_familias: false });
+if (accesoH?.id) await call('PUT', `/portal-admin/accesos/${accesoH.id}`, { activo: false });
+
+// Precios y reglas es un permiso aparte: ni quien genera cuotas ni quien arma los grupos lo tiene por eso
+r = await call('POST', '/roles', { nombre: 'Cobrador probe ' + uniq, alcance: 'todo', permisos: ['cuotas.cobrar', 'cuotas.ajustar', 'descuentos.ver', 'actividades.gestionar'] });
+const rolCob = r.json.data;
+r = await call('POST', '/usuarios', { nombre: 'Cob Probe', email: `cob${uniq}@test.com`, password: 'secreto1', rol_id: rolCob?.id });
+const usrCob = r.json.data;
+const tkCob = (await call('POST', '/auth/login', { email: `cob${uniq}@test.com`, password: 'secreto1' }, '')).json.token;
+r = await call('GET', '/precios', undefined, tkCob);
+check('quien ve cuotas ve la tabla de precios', r.status === 200, `status ${r.status}`);
+r = await call('POST', '/precios', { concepto: 'social', monto: 1, vigente_desde: mesSig }, tkCob);
+check('sin el permiso de precios y reglas no se carga un precio (403)', r.status === 403, `status ${r.status}`);
+r = await call('PUT', '/cuotas/configuracion', { dia_vencimiento: 5 }, tkCob);
+check('ni se cambia la configuración de cuotas (403)', r.status === 403, `status ${r.status}`);
+r = await call('PUT', `/descuentos/tipos/${tipoHermano.id}`, { porcentaje: 10 }, tkCob);
+check('ni se cambia el porcentaje de una regla (403)', r.status === 403, `status ${r.status}`);
+r = await call('PUT', `/talleres/${grupoPre.id}`, { precio: 1 }, tkCob);
+check('ni se cambia el precio de un grupo desde su ficha (403)', r.status === 403, `status ${r.status}`);
+r = await call('PUT', `/talleres/${grupoPre.id}`, { cupo_maximo: 21 }, tkCob);
+check('pero sí puede editar el grupo', r.status === 200 && r.json.data.cupo_maximo === 21, `status ${r.status}`);
+r = await call('POST', '/descuentos', { tipo_descuento_id: tipoBeca.id, alumno_id: h1.id, porcentaje: 10, motivo: 'x', ...fechas }, tkCob);
+check('quien solo ve descuentos no otorga una beca (403)', r.status === 403, `status ${r.status}`);
+r = await call('POST', `/cuotas/familia/${famH}/recalcular`, {}, tkCob);
+check('quien puede generar cuotas puede recalcular las de una familia', r.status === 200, `status ${r.status}`);
+if (usrCob?.id) await call('DELETE', `/usuarios/${usrCob.id}`);
+if (rolCob?.id) await call('PUT', `/roles/${rolCob.id}`, { activo: false });
+
+// Se deja todo dado de baja: socios, descuentos, grupos, disciplinas y sede
+await call('PUT', '/cuotas/configuracion', { generacion_automatica: false });
+for (const d of [becaFija, convAsignado]) if (d?.id) await call('PATCH', `/descuentos/${d.id}/desactivar`, {});
+if (tipoConv?.id) await call('PUT', `/descuentos/tipos/${tipoConv.id}`, { activo: false });
+for (const a of [h1, h2, h3]) if (a?.id) await call('DELETE', `/alumnos/${a.id}`);
+for (const g of [grupoLiga, grupoPre, grupoArq]) if (g?.id) await call('DELETE', `/talleres/${g.id}`);
+r = await call('PUT', `/actividades/disciplinas/${disc.id}`, { activo: false });
+check('con sus grupos dados de baja, la disciplina se puede dar de baja', r.status === 200 && r.json.data.activo === false, `status ${r.status} ${r.json.message || ''}`);
+if (discOtra?.id) await call('PUT', `/actividades/disciplinas/${discOtra.id}`, { activo: false });
+if (sede?.id) await call('PUT', `/actividades/sedes/${sede.id}`, { activo: false });
+
 // ─── Roles y permisos ───
 r = await call('GET', '/auth/me');
 check('la sesión informa permisos y alcance', Array.isArray(r.json.user?.permisos) && r.json.user.permisos.includes('roles.gestionar') && r.json.user.alcance === 'todo', `status ${r.status}`);
@@ -768,7 +1105,15 @@ if (usrAyu?.profesor?.id) await call('DELETE', `/profesores/${usrAyu.profesor.id
 if (rolAyu?.id) await call('PUT', `/roles/${rolAyu.id}`, { activo: false });
 
 // ─── Limpieza ───
-await call('PATCH', `/becas/${beca.id}/desactivar`);
+// Se restauran las opciones y los precios que la prueba cambió (los precios se anulan: no se borran)
+for (const id of preciosDePrueba) await call('PATCH', `/precios/${id}/anular`);
+for (const t of [tipoHermano, reglaSegunda, tipoComision]) {
+  if (t) await call('PUT', `/descuentos/tipos/${t.id}`, { porcentaje: t.porcentaje, alcanza_social: t.alcanza_social, activo: t.activo, ...(t.clase.startsWith('regla_') ? { escalas: t.escalas } : {}) });
+}
+if (cfgOriginal) await call('PUT', '/cuotas/configuracion', cfgOriginal);
+r = await call('GET', '/cuotas/configuracion');
+check('la configuración de cuotas vuelve a quedar como estaba', JSON.stringify(r.json.data) === JSON.stringify(cfgOriginal), `quedó ${JSON.stringify(r.json.data)}`);
+await call('PATCH', `/descuentos/${beca.id}/desactivar`, {});
 await call('DELETE', `/talleres/${taller.id}/desinscribir/${alumnoA.id}`);
 await call('DELETE', `/talleres/${taller.id}`);
 await call('DELETE', `/alumnos/${alumnoA.id}`);

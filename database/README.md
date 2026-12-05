@@ -11,7 +11,7 @@ database/
 ├── 01_tables.sql       ← Todas las tablas en orden de dependencias
 ├── 02_indexes.sql      ← Índices de performance
 ├── 03_seed.sql         ← Datos iniciales (días, roles, admin)
-├── 04_seed_demo.sql    ← Datos de prueba mínimos (10 alumnos, 1 mes de cuotas)
+├── 04_seed_demo.sql    ← Datos de prueba mínimos (10 alumnos, 1 mes de cuotas). Va al final, con la base completa
 ├── 05_audit_logs.sql   ← Tabla de auditoría (obligatoria: el backend la usa)
 ├── 06_baja_logica.sql  ← Columnas de baja lógica en pagos y horarios (para bases ya creadas)
 ├── 07_portal_socio.sql ← Portal del socio: rol "socio", accesos de familias y novedades
@@ -19,6 +19,9 @@ database/
 ├── 09_roles_permisos.sql ← Roles configurables: permisos de cada rol (pantalla "Roles y permisos")
 ├── 10_tesoreria.sql    ← Tesorería: cuentas, cajas, centros y movimientos
 ├── 11_familias.sql     ← Familias y responsables: cada socio pertenece a una familia
+├── 12_actividades.sql  ← Disciplinas, niveles y sedes; los grupos suman categoría por año de nacimiento
+├── 13_cuotas_conceptos.sql ← Cuota social y de actividad, precios con vigencia y configuración del club
+├── 14_descuentos.sql   ← Tipos de descuento, reglas (hermano, segunda actividad) y descuentos asignados
 └── 99_drop_all.sql     ← ⚠️ Elimina todo (solo en dev)
 ```
 
@@ -36,9 +39,12 @@ psql -U user -d mydb -f database/03_seed.sql
 psql -U user -d mydb -f database/09_roles_permisos.sql
 psql -U user -d mydb -f database/10_tesoreria.sql
 psql -U user -d mydb -f database/11_familias.sql
+psql -U user -d mydb -f database/12_actividades.sql
+psql -U user -d mydb -f database/13_cuotas_conceptos.sql
+psql -U user -d mydb -f database/14_descuentos.sql
 ```
 
-El **09** va después del seed: les carga los permisos a los roles que el seed crea. El **10** va después del 09 y el **11** después del 10.
+El **09** va después del seed: les carga los permisos a los roles que el seed crea. Del **10** al **14** van en ese orden, cada uno después del anterior.
 
 ### Actualizar una base que ya existe
 
@@ -52,9 +58,30 @@ psql -U user -d mydb -f database/08_profesor_usuario.sql
 psql -U user -d mydb -f database/09_roles_permisos.sql
 psql -U user -d mydb -f database/10_tesoreria.sql
 psql -U user -d mydb -f database/11_familias.sql
+psql -U user -d mydb -f database/12_actividades.sql
+psql -U user -d mydb -f database/13_cuotas_conceptos.sql
+psql -U user -d mydb -f database/14_descuentos.sql
 ```
 
-- **06**, **08**, **09**, **10** y **11** son obligatorios: sin ellos el backend no arranca.
+Todos se pueden correr más de una vez y ninguno borra nada. Se corren con el usuario dueño de las tablas (`postgres`),
+en este orden, **antes** de subir el backend nuevo.
+
+- **06**, **08**, **09**, **10**, **11**, **12**, **13** y **14** son obligatorios: sin ellos el backend no arranca (y dice cuál falta).
+- **14** crea los tipos de descuento con sus valores iniciales (Hermano 50 %, Segunda actividad 0 %, Comisión directiva 100 %,
+  Personal del club 0 %, Beca) y copia las becas que ya existían como descuentos asignados de tipo Beca. La tabla `becas`
+  queda como dato viejo. Los porcentajes se cambian desde **Descuentos y becas → Tipos y reglas**.
+- **13** agrega a las cuotas el socio, el concepto (social o actividad), el vencimiento y la frase que explica el descuento.
+  A las cuotas que ya existían no les cambia ningún importe. Crea la tabla de precios (cada grupo conserva el suyo como
+  precio propio) y la configuración del club, con estos valores de arranque: vence el día 10, entre dos descuentos vale el
+  mayor, sin redondeo, cuota social por socio y generación automática prendida. La cuota social arranca sin precio: mientras
+  no se cargue en **Precios**, no se genera. De paso quita el borrado en cascada de las claves foráneas de `01_tables.sql`.
+  Le da el permiso nuevo **Precios y reglas** a los roles que ya podían generar y anular cuotas; quien solo armaba los
+  talleres deja de poder cambiar precios hasta que se le tilde ese permiso.
+- **12** crea disciplinas, niveles y sedes. Los grupos que ya existían quedan «sin disciplina» y siguen funcionando igual;
+  se les asigna desde **Actividades**.
+- Con el backend nuevo las cuotas del mes **se generan solas**: una vez por día, al inscribir a alguien y con el botón
+  «Actualizar». La primera vez que arranca genera las que falten del mes en curso (no duplica las que ya están). Si no se
+  quiere eso todavía, se apaga en **Cuotas → Configuración** apenas se entra.
 - **11** crea las tablas de familias y responsables. Los datos los completa el backend la primera vez que arranca: arma una
   familia para cada socio (junta a los que comparten apellido y teléfono del tutor) y pasa los accesos del portal a la familia.
 - **10** crea las tablas de tesorería y carga como ingresos los pagos de cuotas que ya existían.
@@ -63,14 +90,20 @@ psql -U user -d mydb -f database/11_familias.sql
   Si la aplicación se conecta con un usuario que no es el dueño de las tablas, descomentar los `GRANT` del final del script.
 
 ### Cargar datos de prueba (opcional)
+
+Con la base completa (después del 14):
+
 ```bash
 psql -U user -d mydb -f database/04_seed_demo.sql
 ```
 
 ### Cargar la demo completa para presentaciones (recomendado)
 
-Genera 60 alumnos en 50 familias (diez con dos hermanos), 8 talleres, 9 meses de cuotas y pagos y 5 semanas de asistencia,
-todo con fechas relativas a hoy (el Dashboard y las Métricas se ven con datos reales).
+Genera 60 alumnos en 50 familias (diez con dos hermanos), 5 disciplinas (fútbol con Liga, Preliga y Academia por año de
+nacimiento), 10 grupos en dos sedes, precios con un aumento a mitad de temporada, cuota social, becas y una familia de
+comisión directiva, 9 meses de cuotas con sus pagos (que también entran a tesorería) y 5 semanas de asistencia. Las cuotas
+se generan con la misma función que usa el sistema: los hermanos tienen su descuento y cada cuota guarda la frase que lo
+explica. Todo con fechas relativas a hoy (el Dashboard y las Métricas se ven con datos reales).
 
 ```bash
 cd backend
@@ -82,7 +115,7 @@ npm run seed:demo -- --solo-accesos --profesor-password=<clave>         # no toc
 ```
 
 `--archivar` es la opción para una base que ya se está usando: desactiva alumnos, familias, profesores, talleres, inscripciones,
-becas, accesos del portal y novedades, y anula las cuotas pendientes sin pagos. Los pagos, las cuotas cobradas,
+descuentos, accesos del portal y novedades, y anula las cuotas pendientes sin pagos. Los pagos, las cuotas cobradas,
 las asistencias y la auditoría quedan como están, y lo anterior se sigue viendo con el filtro **Inactivos**.
 
 Con `--portal-password` se crea el usuario `familia.demo@argdelsud.com` (con la clave que elijas) de una familia con dos hermanos,
@@ -93,6 +126,14 @@ talleres de la demo: sirve para mostrar la pantalla **Mis cursos**. `--solo-acce
 la clave) sobre los datos que ya están cargados, sin tocar nada más.
 
 No toca usuarios, roles ni días. `--archivar` y `--reset` exigen escribir el nombre de la base para evitar accidentes.
+
+### Probar
+
+```bash
+cd backend
+npm test                                          # el cálculo de cuotas, sin base de datos (hermanos, becas, combinaciones)
+node scripts/api-check.mjs http://localhost:3000/api   # toda la API, contra una base de PRUEBAS con el backend levantado
+```
 
 ### Borrar todo y empezar de cero (⚠️ DESTRUCTIVO)
 ```bash

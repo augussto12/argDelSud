@@ -18,6 +18,8 @@ type Decimal = Prisma.Decimal;
 
 /** Clave de la cuenta de ingreso a la que van los cobros de cuotas. */
 export const CUENTA_CUOTAS = "cuotas";
+/** Clave de la cuenta de ingreso de la cuota social (el estatuto pide llevarla aparte). */
+export const CUENTA_CUOTA_SOCIAL = "cuota_social";
 
 const MESES = ["", "enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
 
@@ -27,8 +29,8 @@ export async function registrarIngresoDeCuota(
     pago: { id: number; cuota_id: number; monto_abonado: Decimal; metodo_pago: string },
     usuarioId: number
 ): Promise<void> {
-    const cuenta = await tx.cuenta.findUnique({ where: { clave: CUENTA_CUOTAS }, select: { id: true } });
-    if (!cuenta) throw new HttpError(503, "Falta la cuenta de cuotas en tesorería: corré database/10_tesoreria.sql.");
+    const general = await tx.cuenta.findUnique({ where: { clave: CUENTA_CUOTAS }, select: { id: true } });
+    if (!general) throw new HttpError(503, "Falta la cuenta de cuotas en tesorería: corré database/10_tesoreria.sql.");
 
     // Cada medio de cobro va a su caja (efectivo → Efectivo, transferencia → Banco…)
     const medio = await tx.medioPago.findUnique({ where: { clave: pago.metodo_pago }, select: { caja_id: true } });
@@ -39,22 +41,44 @@ export async function registrarIngresoDeCuota(
     const cuota = await tx.cuota.findUnique({
         where: { id: pago.cuota_id },
         select: {
-            mes: true, anio: true,
-            inscripcion: { select: { alumno: { select: { nombre: true, apellido: true } }, taller: { select: { nombre: true } } } },
+            mes: true, anio: true, concepto: true, descripcion: true,
+            alumno: { select: { nombre: true, apellido: true } },
+            inscripcion: { select: { taller: { select: {
+                nombre: true,
+                disciplina: { select: {
+                    cuenta: { select: { id: true, activo: true, tipo: true } },
+                    centro: { select: { id: true, activo: true } },
+                } },
+            } } } },
         },
     });
+
+    // A qué cuenta entra: la cuota social a "Cuotas sociales"; la de una actividad, a la cuenta
+    // de su disciplina si tiene una. Lo demás, a la cuenta general de cuotas.
+    const disciplina = cuota?.inscripcion?.taller.disciplina ?? null;
+    let cuentaId = general.id;
+    if (cuota?.concepto === "social") {
+        const social = await tx.cuenta.findUnique({ where: { clave: CUENTA_CUOTA_SOCIAL }, select: { id: true } });
+        if (social) cuentaId = social.id;
+    } else if (disciplina?.cuenta?.activo && disciplina.cuenta.tipo === "ingreso") {
+        cuentaId = disciplina.cuenta.id;
+    }
+    const centroId = disciplina?.centro?.activo ? disciplina.centro.id : null;
+
+    const detalle = cuota ? (cuota.descripcion ?? cuota.inscripcion?.taller.nombre ?? "Cuota") : null;
     const descripcion = cuota
-        ? `Cuota de ${MESES[cuota.mes]} ${cuota.anio} · ${cuota.inscripcion.alumno.apellido}, ${cuota.inscripcion.alumno.nombre} · ${cuota.inscripcion.taller.nombre}`
+        ? `Cuota de ${MESES[cuota.mes]} ${cuota.anio} · ${cuota.alumno.apellido}, ${cuota.alumno.nombre} · ${detalle}`
         : "Cobro de cuota";
 
     await tx.movimiento.create({
         data: {
             fecha: hoyFecha(),
             tipo: "ingreso",
-            cuenta_id: cuenta.id,
+            cuenta_id: cuentaId,
             caja_id: cajaId,
             monto: pago.monto_abonado,
             descripcion,
+            centro_id: centroId,
             origen: "cuota",
             pago_id: pago.id,
             registrado_por_id: usuarioId,

@@ -1,15 +1,17 @@
+import { Link } from 'react-router-dom';
 import { usePuede } from '../../../shared/hooks/useAuthStore';
-import { DollarSign, ChevronDown, Zap, Eye, CreditCard, Ban } from 'lucide-react';
+import { DollarSign, ChevronDown, RefreshCw, Eye, CreditCard, Ban, AlertTriangle } from 'lucide-react';
 import TableLoader from '../../../shared/components/TableLoader';
 import TablePagination from '../../../shared/components/TablePagination';
-import { redondear } from '../../../shared/utils/format';
-import type { Cuota, TallerOption } from '../types';
-import { MESES, fmtMoney, estadoBadge, saldoDeCuota, pagosVigentes } from '../types';
+import { fmtFecha, fmtFechaDeTimestamp, fmtHoraDeTimestamp, redondear } from '../../../shared/utils/format';
+import type { Cuota, ResumenMes, TallerOption } from '../types';
+import { MESES, fmtMoney, estadoBadge, saldoDeCuota, pagosVigentes, CONCEPTO_LABELS } from '../types';
 
 interface Props {
   cuotas: Cuota[];
   paginatedCuotas: Cuota[];
   talleres: TallerOption[];
+  resumen: ResumenMes | null;
   filtroTaller: string;
   setFiltroTaller: (v: string) => void;
   filtroMes: number;
@@ -18,6 +20,8 @@ interface Props {
   setFiltroAnio: (v: number) => void;
   filtroEstado: string;
   setFiltroEstado: (v: string) => void;
+  filtroConcepto: string;
+  setFiltroConcepto: (v: string) => void;
   loadingCuotas: boolean;
   loadingAction: boolean;
   errorCarga: string;
@@ -25,7 +29,7 @@ interface Props {
   setPage: (v: number) => void;
   pageSize: number;
   setPageSize: (v: number) => void;
-  onGenerarMasivo: () => void;
+  onActualizar: () => void;
   onOpenPago: (cuota: Cuota) => void;
   onOpenDetalle: (cuota: Cuota) => void;
   onAnular: (id: number) => void;
@@ -33,45 +37,39 @@ interface Props {
 
 const SELECT = 'w-full py-2.5 pl-3 pr-8 rounded-lg border border-input bg-input text-body text-sm font-medium appearance-none cursor-pointer';
 const LABEL = 'block text-xs font-bold text-muted uppercase tracking-wider mb-1.5';
+const TH = 'px-4 py-3 font-semibold text-muted uppercase tracking-wider text-xs';
 
 export default function CuotasTab({
-  cuotas, paginatedCuotas, talleres,
+  cuotas, paginatedCuotas, talleres, resumen,
   filtroTaller, setFiltroTaller,
   filtroMes, setFiltroMes,
   filtroAnio, setFiltroAnio,
   filtroEstado, setFiltroEstado,
+  filtroConcepto, setFiltroConcepto,
   loadingCuotas, loadingAction, errorCarga,
   page, setPage, pageSize, setPageSize,
-  onGenerarMasivo, onOpenPago, onOpenDetalle, onAnular,
+  onActualizar, onOpenPago, onOpenDetalle, onAnular,
 }: Props) {
   const puedeCobrar = usePuede('cuotas.cobrar');
-  const puedeAjustar = usePuede('cuotas.ajustar'); // generar las cuotas del mes y anular una cuota
+  const puedeAjustar = usePuede('cuotas.ajustar'); // actualizar las cuotas del mes y anular una cuota
 
   // Años disponibles: desde 2 atrás hasta el próximo (un campo libre permitía escribir "2" o dejarlo vacío)
   const anioActual = new Date().getFullYear();
   const anios = Array.from(new Set([anioActual - 2, anioActual - 1, anioActual, anioActual + 1, filtroAnio])).sort();
 
-  // Totales del período filtrado (las anuladas no cuentan)
+  // Totales de lo que está a la vista (las anuladas no cuentan)
   const vigentes = cuotas.filter(c => c.estado !== 'anulada');
   const facturado = redondear(vigentes.reduce((s, c) => s + parseFloat(c.monto_final), 0));
   const cobrado = redondear(vigentes.reduce((s, c) => s + saldoDeCuota(c).abonado, 0));
   const pendiente = redondear(vigentes.reduce((s, c) => s + saldoDeCuota(c).saldo, 0));
   const pagadas = vigentes.filter(c => c.estado === 'pagada').length;
+  const hayFiltros = Boolean(filtroTaller || filtroEstado || filtroConcepto);
+  const haySocial = Boolean(resumen?.por_concepto.some(c => c.concepto === 'social'));
 
   return (
     <>
-      {/* Filtros + botón generar */}
-      <div className="bg-card border border-card rounded-xl p-4 mb-4 grid grid-cols-2 sm:flex sm:flex-row gap-3 items-end">
-        <div className="col-span-2 sm:flex-1 sm:min-w-[150px]">
-          <label htmlFor="cuotas-taller" className={LABEL}>Taller</label>
-          <div className="relative">
-            <select id="cuotas-taller" value={filtroTaller} onChange={e => { setFiltroTaller(e.target.value); setPage(1); }} className={SELECT}>
-              <option value="">Todos</option>
-              {talleres.map(t => <option key={t.id} value={t.id}>{t.nombre}</option>)}
-            </select>
-            <ChevronDown className="absolute right-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted pointer-events-none" />
-          </div>
-        </div>
+      {/* Filtros + botón actualizar */}
+      <div className="bg-card border border-card rounded-xl p-4 mb-4 grid grid-cols-2 sm:flex sm:flex-row sm:flex-wrap gap-3 items-end">
         <div className="col-span-1 sm:w-36">
           <label htmlFor="cuotas-mes" className={LABEL}>Mes</label>
           <div className="relative">
@@ -90,7 +88,30 @@ export default function CuotasTab({
             <ChevronDown className="absolute right-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted pointer-events-none" />
           </div>
         </div>
-        <div className="col-span-2 sm:col-span-1 sm:w-36">
+        <div className="col-span-2 sm:flex-1 sm:min-w-[150px]">
+          <label htmlFor="cuotas-taller" className={LABEL}>Grupo</label>
+          <div className="relative">
+            <select id="cuotas-taller" value={filtroTaller} onChange={e => { setFiltroTaller(e.target.value); setPage(1); }} className={SELECT}>
+              <option value="">Todos</option>
+              {talleres.map(t => <option key={t.id} value={t.id}>{t.nombre}</option>)}
+            </select>
+            <ChevronDown className="absolute right-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted pointer-events-none" />
+          </div>
+        </div>
+        {haySocial && (
+          <div className="col-span-1 sm:w-40">
+            <label htmlFor="cuotas-concepto" className={LABEL}>Concepto</label>
+            <div className="relative">
+              <select id="cuotas-concepto" value={filtroConcepto} onChange={e => { setFiltroConcepto(e.target.value); setPage(1); }} className={SELECT}>
+                <option value="">Todos</option>
+                <option value="social">Cuota social</option>
+                <option value="actividad">Actividades</option>
+              </select>
+              <ChevronDown className="absolute right-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted pointer-events-none" />
+            </div>
+          </div>
+        )}
+        <div className={`${haySocial ? 'col-span-1' : 'col-span-2'} sm:w-36`}>
           <label htmlFor="cuotas-estado" className={LABEL}>Estado</label>
           <div className="relative">
             <select id="cuotas-estado" value={filtroEstado} onChange={e => { setFiltroEstado(e.target.value); setPage(1); }} className={SELECT}>
@@ -102,14 +123,60 @@ export default function CuotasTab({
             <ChevronDown className="absolute right-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted pointer-events-none" />
           </div>
         </div>
-        {puedeAjustar && <button onClick={onGenerarMasivo} disabled={loadingAction}
-          className="col-span-2 sm:col-span-1 inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-gradient-to-r from-accent-500 to-accent-400 hover:from-accent-600 hover:to-accent-500 text-white font-semibold rounded-xl shadow-lg shadow-accent-500/20 transition-all hover:-translate-y-0.5 cursor-pointer text-sm whitespace-nowrap disabled:opacity-50">
-          <Zap className="w-4 h-4" />
-          {loadingAction ? 'Generando...' : `Generar cuotas de ${MESES[filtroMes]}`}
+        {puedeAjustar && <button onClick={onActualizar} disabled={loadingAction}
+          className="col-span-2 sm:col-span-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-card text-body font-semibold hover-surface transition-colors cursor-pointer text-sm whitespace-nowrap disabled:opacity-50"
+          title="Genera en el momento las cuotas que falten. Las que ya existen no se modifican.">
+          <RefreshCw className={`w-4 h-4 ${loadingAction ? 'animate-spin' : ''}`} />
+          {loadingAction ? 'Actualizando...' : 'Actualizar'}
         </button>}
       </div>
 
-      {/* Resumen del período */}
+      {/* El mes: no hay un paso de "generar cuotas", se generan solas */}
+      {resumen && !loadingCuotas && (
+        <div className="bg-card border border-card rounded-xl px-4 py-3 mb-4 text-sm">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5">
+            <p className="text-body">
+              {resumen.generacion_automatica
+                ? <>Las cuotas se generan solas, todos los días y al inscribir a alguien.</>
+                : <span className="text-warning-600 font-semibold">La generación automática está apagada: las cuotas se generan solo con «Actualizar».</span>}
+              {resumen.ultima_generacion && (
+                <span className="text-muted"> Última revisión: {fmtFechaDeTimestamp(resumen.ultima_generacion)} a las {fmtHoraDeTimestamp(resumen.ultima_generacion)}.</span>
+              )}
+            </p>
+            {resumen.familias > 0 && (
+              <p className="text-muted shrink-0">
+                <span className={`font-bold ${resumen.familias_sin_pagar > 0 ? 'text-danger-600' : 'text-success-600'}`}>{resumen.familias_sin_pagar}</span> de {resumen.familias} familias con saldo de {MESES[resumen.mes]}
+              </p>
+            )}
+          </div>
+          {resumen.por_concepto.length > 1 && (
+            <div className="flex flex-wrap gap-x-5 gap-y-1 mt-2 pt-2 border-t border-card text-xs text-muted">
+              {resumen.por_concepto.map(c => (
+                <span key={c.concepto}>
+                  <span className="font-semibold text-body">{CONCEPTO_LABELS[c.concepto] ?? c.concepto}:</span> {fmtMoney(c.cobrado)} cobrados de {fmtMoney(c.esperado)} ({c.cuotas} {c.cuotas === 1 ? 'cuota' : 'cuotas'})
+                </span>
+              ))}
+            </div>
+          )}
+          {resumen.para_revisar.length > 0 && (
+            <div className="mt-2.5 pt-2.5 border-t border-card">
+              <p className="flex items-center gap-1.5 font-semibold text-warning-600 text-xs uppercase tracking-wider mb-1.5">
+                <AlertTriangle className="w-3.5 h-3.5" /> {resumen.para_revisar.length === 1 ? '1 familia para revisar' : `${resumen.para_revisar.length} familias para revisar`}
+              </p>
+              <ul className="space-y-1">
+                {resumen.para_revisar.slice(0, 6).map(f => (
+                  <li key={f.familia_id} className="text-xs text-body">
+                    <Link to={`/familias?id=${f.familia_id}`} className="font-semibold text-accent-500 hover:underline">Familia {f.familia}</Link>: {f.motivo}
+                  </li>
+                ))}
+                {resumen.para_revisar.length > 6 && <li className="text-xs text-muted">y {resumen.para_revisar.length - 6} más.</li>}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Resumen de lo que está a la vista */}
       {vigentes.length > 0 && !loadingCuotas && (
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
           <div className="bg-card border border-card rounded-xl px-4 py-3">
@@ -137,15 +204,15 @@ export default function CuotasTab({
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-card bg-surface-alt">
-                <th className="text-left px-4 py-3 font-semibold text-muted uppercase tracking-wider text-xs">Alumno</th>
-                <th className="text-left px-4 py-3 font-semibold text-muted uppercase tracking-wider text-xs">Taller</th>
-                <th className="text-right px-4 py-3 font-semibold text-muted uppercase tracking-wider text-xs">Original</th>
-                <th className="text-right px-4 py-3 font-semibold text-muted uppercase tracking-wider text-xs">Descuento</th>
-                <th className="text-right px-4 py-3 font-semibold text-muted uppercase tracking-wider text-xs">Final</th>
-                <th className="text-right px-4 py-3 font-semibold text-muted uppercase tracking-wider text-xs">Abonado</th>
-                <th className="text-right px-4 py-3 font-semibold text-muted uppercase tracking-wider text-xs">Saldo</th>
-                <th className="text-center px-4 py-3 font-semibold text-muted uppercase tracking-wider text-xs">Estado</th>
-                <th className="text-right px-4 py-3 font-semibold text-muted uppercase tracking-wider text-xs">Acciones</th>
+                <th className={`text-left ${TH}`}>Socio</th>
+                <th className={`text-left ${TH}`}>Cuota</th>
+                <th className={`text-right ${TH}`}>Precio</th>
+                <th className={`text-right ${TH}`}>Descuento</th>
+                <th className={`text-right ${TH}`}>A pagar</th>
+                <th className={`text-right ${TH}`}>Abonado</th>
+                <th className={`text-right ${TH}`}>Saldo</th>
+                <th className={`text-center ${TH}`}>Estado</th>
+                <th className={`text-right ${TH}`}>Acciones</th>
               </tr>
             </thead>
             <tbody>
@@ -159,9 +226,9 @@ export default function CuotasTab({
                       <p className="text-danger-500 font-medium">{errorCarga}</p>
                     ) : (
                       <>
-                        <p className="text-muted font-medium">No hay cuotas de {MESES[filtroMes]} {filtroAnio}{filtroTaller || filtroEstado ? ' con esos filtros' : ''}</p>
-                        {!filtroTaller && !filtroEstado && (
-                          <p className="text-muted text-xs mt-1">Usá "Generar cuotas de {MESES[filtroMes]}" para crearlas</p>
+                        <p className="text-muted font-medium">No hay cuotas de {MESES[filtroMes]} {filtroAnio}{hayFiltros ? ' con esos filtros' : ''}</p>
+                        {!hayFiltros && puedeAjustar && (
+                          <p className="text-muted text-xs mt-1">Si ya hay socios inscriptos, tocá «Actualizar» para generarlas ahora</p>
                         )}
                       </>
                     )}
@@ -173,14 +240,21 @@ export default function CuotasTab({
                   return (
                     <tr key={c.id} className="border-b border-card hover-row transition-colors">
                       <td className="px-4 py-3 font-medium text-heading whitespace-nowrap">
-                        {c.inscripcion.alumno.apellido}, {c.inscripcion.alumno.nombre}
-                        <span className="block text-xs text-muted font-normal">DNI {c.inscripcion.alumno.dni}</span>
+                        {c.alumno.apellido}, {c.alumno.nombre}
+                        <span className="block text-xs text-muted font-normal">DNI {c.alumno.dni}</span>
                       </td>
-                      <td className="px-4 py-3 text-body whitespace-nowrap">{c.inscripcion.taller.nombre}</td>
+                      <td className="px-4 py-3 text-body">
+                        <span className="whitespace-nowrap">{c.descripcion}</span>
+                        {/* La frase que explica el descuento: "Hermano 50 %. Paga completo: Santino" */}
+                        {c.descuento_detalle && <span className="block text-xs text-success-600 whitespace-nowrap">{c.descuento_detalle}</span>}
+                        {c.vencimiento && c.estado === 'pendiente' && (
+                          <span className="block text-xs text-muted whitespace-nowrap">Vence el {fmtFecha(c.vencimiento)}</span>
+                        )}
+                      </td>
                       <td className="px-4 py-3 text-right text-body">{fmtMoney(c.monto_original)}</td>
                       <td className="px-4 py-3 text-right">
                         {parseFloat(c.descuento_aplicado) > 0
-                          ? <span className="text-success-600 font-medium">-{fmtMoney(c.descuento_aplicado)}</span>
+                          ? <span className="text-success-600 font-medium whitespace-nowrap">-{fmtMoney(c.descuento_aplicado)}</span>
                           : <span className="text-muted">—</span>}
                       </td>
                       <td className="px-4 py-3 text-right font-bold text-heading">{fmtMoney(c.monto_final)}</td>
