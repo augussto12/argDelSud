@@ -9,7 +9,7 @@
     "start": "node dist/index.js",
     "seed": "ts-node prisma/seed.ts",
     "seed:demo": "ts-node prisma/seed-demo.ts",
-    "test": "node --require ts-node/register --test src/modules/cuotas/calculo.test.ts src/modules/cobros/imputacion.test.ts src/shared/seguridad/seguridad.test.ts src/modules/tesoreria/cierres.test.ts"
+    "test": "node --require ts-node/register --test src/modules/cuotas/calculo.test.ts src/modules/cobros/imputacion.test.ts src/shared/seguridad/seguridad.test.ts src/modules/tesoreria/cierres.test.ts src/modules/tesoreria/compromisos.test.ts"
   },
   "keywords": [],
   "author": "",

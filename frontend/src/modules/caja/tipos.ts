@@ -51,6 +51,51 @@ export interface Medio {
   requiere_verificacion: boolean;
 }
 
+/** Algo que el club sabe que tiene que pagar: puntual o todos los meses. */
+export interface Compromiso {
+  id: number;
+  concepto: string;
+  proveedor: string | null;
+  monto: string;
+  /** El próximo vencimiento */
+  vencimiento: string;
+  repeticion: 'ninguna' | 'mensual';
+  dia: number | null;
+  estado: 'pendiente' | 'pagado';
+  observaciones: string | null;
+  activo: boolean;
+  cuenta: Ref;
+  centro: Ref | null;
+  /** vencido · semana (próximos 7 días) · mes (próximos 30) · despues */
+  tramo: 'vencido' | 'semana' | 'mes' | 'despues';
+}
+
+export interface Compromisos {
+  hoy: string;
+  pendientes: Compromiso[];
+  /** Acumulados: «semana» incluye lo vencido y «mes» incluye los dos */
+  totales: { vencido: string; semana: string; mes: string };
+  pagos: { id: number; fecha: string; monto: string; caja: Ref; compromiso: { id: number; concepto: string; proveedor: string | null } | null; anulado: boolean }[];
+}
+
+/** Cuánta plata va a haber dentro de 30 días. */
+export interface Proyeccion {
+  hoy: string;
+  hasta: string;
+  saldo: string;
+  /** Lo que falta cobrar de las cuotas que vencen de acá a 30 días, y de las ya vencidas */
+  porCobrar: string;
+  /** Los compromisos que vencen de acá a 30 días, y los ya vencidos */
+  aPagar: string;
+  /** Lo que entró por cuotas por mes, en promedio, en los últimos meses completos */
+  ritmoMensual: number;
+  /** Con cuántos meses se calculó (0 = todavía no hay un mes completo de uso) */
+  mesesDelRitmo: number;
+  siCobranTodos: number;
+  alRitmo: number;
+  compromisos: Compromiso[];
+}
+
 /** Un cobro (un medio de pago de un recibo) que falta verificar contra el banco. */
 export interface Verificacion {
   id: number;

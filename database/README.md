@@ -26,6 +26,7 @@ database/
 ├── 16_seguridad_cuentas.sql ← Cambio de contraseña obligatorio, bloqueo por intentos y verificación en dos pasos
 ├── 17_cierres.sql      ← Cierre de mes y arqueo de caja en tesorería
 ├── 18_verificacion.sql ← Transferencias «a verificar» hasta que tesorería las confirma contra el banco
+├── 19_compromisos.sql  ← Compromisos a pagar (puntuales o mensuales), que alimentan la proyección a 30 días
 └── 99_drop_all.sql     ← ⚠️ Elimina todo (solo en dev)
 ```
 
@@ -50,9 +51,10 @@ psql -U user -d mydb -f database/15_recibos.sql
 psql -U user -d mydb -f database/16_seguridad_cuentas.sql
 psql -U user -d mydb -f database/17_cierres.sql
 psql -U user -d mydb -f database/18_verificacion.sql
+psql -U user -d mydb -f database/19_compromisos.sql
 ```
 
-El **09** va después del seed: les carga los permisos a los roles que el seed crea. Del **10** al **18** van en ese orden, cada uno después del anterior.
+El **09** va después del seed: les carga los permisos a los roles que el seed crea. Del **10** al **19** van en ese orden, cada uno después del anterior.
 
 ### Actualizar una base que ya existe
 
@@ -73,12 +75,17 @@ psql -U user -d mydb -f database/15_recibos.sql
 psql -U user -d mydb -f database/16_seguridad_cuentas.sql
 psql -U user -d mydb -f database/17_cierres.sql
 psql -U user -d mydb -f database/18_verificacion.sql
+psql -U user -d mydb -f database/19_compromisos.sql
 ```
 
 Todos se pueden correr más de una vez y ninguno borra nada. Se corren con el usuario dueño de las tablas (`postgres`),
 en este orden, **antes** de subir el backend nuevo.
 
-- **06**, **08**, **09** y del **10** al **18** son obligatorios: sin ellos el backend no arranca (y dice cuál falta).
+- **06**, **08**, **09** y del **10** al **19** son obligatorios: sin ellos el backend no arranca (y dice cuál falta).
+- **19** crea los compromisos a pagar: lo que el club sabe que tiene que pagar, puntual o todos los meses (Tesorería →
+  A pagar). Pagar uno carga el egreso; uno mensual pasa solo al mes siguiente, el mismo día. Con eso el inicio de
+  tesorería muestra la proyección a 30 días: la plata que va a haber si cobran todos y al ritmo de los últimos meses.
+  No requiere un permiso nuevo: los carga y los paga quien puede cargar movimientos.
 - **18** hace que los cobros por transferencia queden «a verificar»: el recibo se emite y la cuota queda paga, pero
   tesorería tiene la lista de lo que falta confirmar contra el banco (Tesorería → Controles). Si la transferencia no
   llegó, se anula el recibo. Al cobrar, el sistema avisa si el número de operación ya figura en otro recibo. Qué

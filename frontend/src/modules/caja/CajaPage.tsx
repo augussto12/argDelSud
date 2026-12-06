@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   Wallet, ListOrdered, TrendingUp, PieChart, Settings, ArrowDownCircle, ArrowUpCircle, ArrowLeftRight,
-  Download, Undo2, Landmark, Banknote, Smartphone, Lock,
+  Download, Undo2, Landmark, Banknote, Smartphone, Lock, CalendarClock,
 } from 'lucide-react';
 import api from '../../shared/api/client';
 import Modal from '../../shared/components/Modal';
@@ -13,9 +13,10 @@ import { MESES, fmtFecha, fmtMoney, hoyISO } from '../../shared/utils/format';
 import MovimientoModal from './MovimientoModal';
 import ConfigTab from './ConfigTab';
 import CierresTab from './CierresTab';
+import CompromisosTab from './CompromisosTab';
 import {
   BTN_PRIMARIO, BTN_SECUNDARIO, INPUT, LABEL, TIPO_CAJA, cuentasEnOrden,
-  type Caja, type Config, type Movimiento, type Resumen, type TipoMovimiento, type Totales,
+  type Caja, type Config, type Movimiento, type Proyeccion, type Resumen, type TipoMovimiento, type Totales,
 } from './tipos';
 
 /**
@@ -25,7 +26,7 @@ import {
  * cuando se cobran. Un movimiento no se edita: si está mal, se anula y se carga de nuevo.
  */
 
-type Tab = 'resumen' | 'movimientos' | 'flujo' | 'reporte' | 'cierres' | 'config';
+type Tab = 'resumen' | 'movimientos' | 'compromisos' | 'flujo' | 'reporte' | 'cierres' | 'config';
 
 const ICONO_CAJA: Record<Caja['tipo'], typeof Wallet> = { efectivo: Banknote, banco: Landmark, billetera: Smartphone };
 
@@ -52,6 +53,7 @@ export default function CajaPage() {
   const tabs: { key: Tab; label: string; icon: typeof Wallet }[] = [
     { key: 'resumen', label: 'Resumen', icon: Wallet },
     { key: 'movimientos', label: 'Movimientos', icon: ListOrdered },
+    { key: 'compromisos', label: 'A pagar', icon: CalendarClock },
     { key: 'flujo', label: 'Flujo', icon: TrendingUp },
     { key: 'reporte', label: 'Por cuenta', icon: PieChart },
     { key: 'cierres', label: 'Controles', icon: Lock },
@@ -86,7 +88,8 @@ export default function CajaPage() {
         ))}
       </div>
 
-      {tab === 'resumen' && <ResumenTab version={version} onVerControles={() => setTab('cierres')} />}
+      {tab === 'resumen' && <ResumenTab version={version} onVerControles={() => setTab('cierres')} onVerCompromisos={() => setTab('compromisos')} />}
+      {tab === 'compromisos' && config && <CompromisosTab config={config} version={version} onCambio={refrescar} />}
       {tab === 'movimientos' && config && <MovimientosTab config={config} version={version} onCambio={refrescar} />}
       {tab === 'flujo' && <FlujoTab version={version} />}
       {tab === 'reporte' && <ReporteTab version={version} />}
@@ -155,7 +158,13 @@ function SelectorPeriodo({ mes, anio, onMes, onAnio, conTodoElAnio }: { mes: num
 
 /* ─────────────────────────── Resumen ─────────────────────────── */
 
-function ResumenTab({ version, onVerControles }: { version: number; onVerControles: () => void }) {
+function ResumenTab({ version, onVerControles, onVerCompromisos }: { version: number; onVerControles: () => void; onVerCompromisos: () => void }) {
+  const [proyeccion, setProyeccion] = useState<Proyeccion | null>(null);
+  // La proyección es un agregado aparte: si falla, el resumen se muestra igual
+  useEffect(() => {
+    api.get('/tesoreria/proyeccion').then((r) => setProyeccion(r.data.data)).catch(() => setProyeccion(null));
+  }, [version]);
+
   const [datos, setDatos] = useState<Resumen | null>(null);
   const [error, setError] = useState('');
 
@@ -215,6 +224,8 @@ function ResumenTab({ version, onVerControles }: { version: number; onVerControl
         <p className="text-lg font-bold text-warning-600">{fmtMoney(datos.porCobrarMes)}</p>
         <p className="text-xs text-muted sm:ml-auto">No es plata que haya entrado: entra cuando se cobra.</p>
       </div>
+
+      {proyeccion && <ProyeccionCard proyeccion={proyeccion} onVerCompromisos={onVerCompromisos} />}
 
       <div className="bg-card border border-card rounded-xl">
         <p className="px-4 py-3 text-xs font-bold uppercase tracking-wider text-muted border-b border-card">Últimos movimientos</p>
@@ -351,6 +362,48 @@ function MovimientosTab({ config, version, onCambio }: { config: Config; version
 
       {aAnular && <AnularModal movimiento={aAnular} onClose={() => setAAnular(null)} onAnulado={() => { setAAnular(null); onCambio(); }} />}
     </>
+  );
+}
+
+/** Cuánta plata va a haber dentro de 30 días: responde «¿hay plata para aprobar este gasto?». */
+function ProyeccionCard({ proyeccion, onVerCompromisos }: { proyeccion: Proyeccion; onVerCompromisos: () => void }) {
+  const estaSemana = proyeccion.compromisos.filter((c) => c.tramo === 'vencido' || c.tramo === 'semana');
+  const linea = (titulo: string, detalle: string, valor: number) => (
+    <div className="rounded-lg bg-surface-alt border border-card px-4 py-3">
+      <p className="text-xs font-bold uppercase tracking-wider text-muted">{titulo}</p>
+      <p className={`text-xl font-bold tabular-nums mt-1 ${valor < 0 ? 'text-danger-500' : 'text-heading'}`}>{fmtMoney(valor)}</p>
+      <p className="text-xs text-muted mt-0.5">{detalle}</p>
+    </div>
+  );
+  return (
+    <div className="bg-card border border-card rounded-xl p-4 space-y-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <p className="text-xs font-bold uppercase tracking-wider text-muted">Dentro de 30 días, al {fmtFecha(proyeccion.hasta)}</p>
+        <p className="text-xs text-muted tabular-nums">
+          Hoy hay {fmtMoney(proyeccion.saldo)} · falta cobrar {fmtMoney(proyeccion.porCobrar)} · hay que pagar {fmtMoney(proyeccion.aPagar)}
+        </p>
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        {linea('Si cobran todos', 'Entra todo lo que falta cobrar y se paga todo lo comprometido.', proyeccion.siCobranTodos)}
+        {proyeccion.mesesDelRitmo > 0
+          ? linea(
+            `Al ritmo de ${proyeccion.mesesDelRitmo === 1 ? 'el último mes' : `los últimos ${proyeccion.mesesDelRitmo} meses`}`,
+            `Entra lo que vino entrando por cuotas: ${fmtMoney(proyeccion.ritmoMensual)} por mes.`,
+            proyeccion.alRitmo)
+          : (
+            <div className="rounded-lg bg-surface-alt border border-card px-4 py-3">
+              <p className="text-xs font-bold uppercase tracking-wider text-muted">Al ritmo de los últimos meses</p>
+              <p className="text-sm text-muted mt-2">Todavía no hay un mes completo de cobros para calcularlo.</p>
+            </div>
+          )}
+      </div>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+        {estaSemana.length === 0
+          ? <span className="text-muted">No hay nada para pagar en los próximos 7 días.</span>
+          : <span className="text-body">Para pagar en los próximos 7 días: <strong>{estaSemana.map((c) => `${c.concepto} (${fmtMoney(c.monto)})`).join(' · ')}</strong></span>}
+        <button type="button" onClick={onVerCompromisos} className="font-semibold text-accent-500 hover:underline cursor-pointer sm:ml-auto">Ver lo que hay que pagar</button>
+      </div>
+    </div>
   );
 }
 

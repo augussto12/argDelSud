@@ -10,6 +10,7 @@ import { queryBool, queryInt, queryIntEnRango, queryString } from "../../shared/
 import { crearContramovimiento, saldosDeCajas, totalesEntre } from "./tesoreria.service";
 import { exigirMesAbierto, ultimoMesCerrado } from "./cierres.service";
 import { resumenDeVerificaciones } from "./verificaciones.controller";
+import { vencimientoAnterior } from "./compromisos.reglas";
 
 /**
  * Tesorería: plan de cuentas, cajas, movimientos, flujo y reportes.
@@ -235,7 +236,28 @@ export const anularMovimiento = async (req: AuthRequest, res: Response): Promise
             if (original.origen === "arqueo") throw new HttpError(400, "Este movimiento es la diferencia de un arqueo de caja: se anula anulando el arqueo, desde Cierres.");
             if (original.revertidoPor) throw new HttpError(400, "El movimiento ya está anulado.");
 
-            return crearContramovimiento(tx, original, req.user!.id, motivo);
+            const contramovimiento = await crearContramovimiento(tx, original, req.user!.id, motivo);
+
+            // Era el pago de un compromiso: el compromiso vuelve a deberse
+            if (original.compromiso_id) {
+                const compromiso = await tx.compromiso.findUnique({ where: { id: original.compromiso_id } });
+                if (compromiso?.repeticion === "ninguna") {
+                    await tx.compromiso.update({ where: { id: compromiso.id }, data: { estado: "pendiente" } });
+                } else if (compromiso) {
+                    // Uno mensual retrocede un mes solo si este era su último pago vigente
+                    const posterior = await tx.movimiento.findFirst({
+                        where: { compromiso_id: compromiso.id, origen: "manual", id: { gt: original.id }, revertidoPor: null },
+                        select: { id: true },
+                    });
+                    if (!posterior) {
+                        await tx.compromiso.update({
+                            where: { id: compromiso.id },
+                            data: { vencimiento: vencimientoAnterior(compromiso.vencimiento, compromiso.dia ?? compromiso.vencimiento.getUTCDate()) },
+                        });
+                    }
+                }
+            }
+            return contramovimiento;
         });
 
         await auditLog({ req, accion: "anular", entidad: "movimiento", entidad_id: id, detalle: { motivo, contramovimiento_id: contra.id, monto: contra.monto.negated().toString() } });

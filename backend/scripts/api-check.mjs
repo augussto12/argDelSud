@@ -1591,6 +1591,96 @@ for (const rec of [recVer1, recVer3, recVer4]) if (rec?.id) await call('POST', `
 if (usrCarga?.id) await call('DELETE', `/usuarios/${usrCarga.id}`);
 if (rolCarga?.id) await call('PUT', `/roles/${rolCarga.id}`, { activo: false });
 
+// ─── Compromisos a pagar y proyección ───
+// Los compromisos que crea esta parte se dan de baja al final y sus pagos se anulan.
+const sumarDiasISO = (iso, dias) => new Date(new Date(`${iso}T00:00:00Z`).getTime() + dias * 86400000).toISOString().slice(0, 10);
+const proyAntes = (await call('GET', '/tesoreria/proyeccion')).json.data;
+r = await call('POST', '/tesoreria/compromisos', { concepto: 'Alquiler probe ' + uniq, proveedor: 'Canchas SA', cuenta_id: ctaIngreso.id, monto: 1000, vencimiento: hoyAR });
+check('un compromiso va a una cuenta de egreso (400)', r.status === 400, `status ${r.status}`);
+r = await call('POST', '/tesoreria/compromisos', { concepto: 'Alquiler probe ' + uniq, cuenta_id: ctaEgreso.id, monto: 0, vencimiento: hoyAR });
+check('compromiso sin monto: 400', r.status === 400, `status ${r.status}`);
+r = await call('POST', '/tesoreria/compromisos', { concepto: 'Alquiler probe ' + uniq, cuenta_id: ctaEgreso.id, monto: 1000, vencimiento: '2026-02-31' });
+check('compromiso con una fecha que no existe: 400', r.status === 400, `status ${r.status}`);
+r = await call('POST', '/tesoreria/compromisos', { concepto: 'Compra probe ' + uniq, proveedor: 'Deportes SA', cuenta_id: ctaEgreso.id, monto: 45000.5, vencimiento: sumarDiasISO(hoyAR, 3) });
+const compPuntual = r.json.data;
+check('compromiso puntual: queda pendiente y cae «esta semana»', r.status === 201 && compPuntual?.estado === 'pendiente' && compPuntual.repeticion === 'ninguna' && compPuntual.dia === null && compPuntual.tramo === 'semana', `status ${r.status} ${JSON.stringify(compPuntual)}`);
+r = await call('POST', '/tesoreria/compromisos', { concepto: 'Cancha probe ' + uniq, cuenta_id: ctaEgreso.id, monto: 120000, vencimiento: sumarDiasISO(hoyAR, -2), repeticion: 'mensual' });
+const compMensual = r.json.data;
+const diaMensual = Number(sumarDiasISO(hoyAR, -2).slice(8));
+check('compromiso mensual ya vencido: guarda el día del mes y figura vencido', r.status === 201 && compMensual?.repeticion === 'mensual' && compMensual.dia === diaMensual && compMensual.tramo === 'vencido', `status ${r.status} dia=${compMensual?.dia} tramo=${compMensual?.tramo}`);
+r = await call('POST', '/tesoreria/compromisos', { concepto: 'Seguro probe ' + uniq, cuenta_id: ctaEgreso.id, monto: 9000, vencimiento: sumarDiasISO(hoyAR, 45) });
+const compLejano = r.json.data;
+check('uno que vence en 45 días cae «después»', r.status === 201 && compLejano?.tramo === 'despues', `tramo=${compLejano?.tramo}`);
+
+r = await call('GET', '/tesoreria/compromisos');
+let comps = r.json.data;
+check('la lista viene ordenada por vencimiento, con lo vencido primero y los totales por tramo', r.status === 200 && comps.pendientes.findIndex(c => c.id === compMensual.id) < comps.pendientes.findIndex(c => c.id === compPuntual.id) && Number(comps.totales.semana) >= 165000.5 && Number(comps.totales.vencido) >= 120000 && Number(comps.totales.mes) >= Number(comps.totales.semana), JSON.stringify(comps?.totales));
+let proy = (await call('GET', '/tesoreria/proyeccion')).json.data;
+check('la proyección resta lo que vence en 30 días (no lo que vence después)', Math.abs((Number(proy.aPagar) - Number(proyAntes.aPagar)) - 165000.5) < 0.005 && Math.abs((proyAntes.siCobranTodos - proy.siCobranTodos) - 165000.5) < 0.005 && Math.abs((proyAntes.alRitmo - proy.alRitmo) - 165000.5) < 0.005, JSON.stringify({ antes: proyAntes.aPagar, ahora: proy.aPagar }));
+check('la proyección cierra: saldo + por cobrar − a pagar, y saldo + ritmo − a pagar', Math.abs(proy.siCobranTodos - (Number(proy.saldo) + Number(proy.porCobrar) - Number(proy.aPagar))) < 0.01 && Math.abs(proy.alRitmo - (Number(proy.saldo) + proy.ritmoMensual - Number(proy.aPagar))) < 0.01 && proy.mesesDelRitmo >= 0 && proy.mesesDelRitmo <= 3, JSON.stringify({ s: proy.saldo, c: proy.porCobrar, p: proy.aPagar, t: proy.siCobranTodos, r: proy.ritmoMensual, a: proy.alRitmo }));
+
+// Pagar
+const saldoAntesComp = await saldosTes();
+r = await call('POST', `/tesoreria/compromisos/${compPuntual.id}/pagar`, { caja_id: 999999 });
+check('pagar desde una caja que no existe: 400', r.status === 400, `status ${r.status}`);
+r = await call('POST', `/tesoreria/compromisos/${compPuntual.id}/pagar`, { caja_id: cajaEf.id, fecha: sumarDiasISO(hoyAR, 1) });
+check('pagar con fecha futura: 400', r.status === 400, `status ${r.status}`);
+r = await call('POST', `/tesoreria/compromisos/${compPuntual.id}/pagar`, { caja_id: cajaEf.id });
+const pagoPuntual = r.json.data;
+check('pagar un compromiso puntual: queda pagado y carga el egreso', r.status === 201 && pagoPuntual?.compromiso?.estado === 'pagado' && pagoPuntual.movimiento_id > 0, `status ${r.status} ${r.json.message || ''}`);
+check('el egreso sale de la caja elegida', Math.abs((saldoAntesComp.ef - (await saldosTes()).ef) - 45000.5) < 0.005, `saldo ${(await saldosTes()).ef}`);
+r = await call('GET', `/tesoreria/movimientos?desde=${hoyAR}&hasta=${hoyAR}&tipo=egreso`);
+const movComp = (r.json.data || []).find(m => m.id === pagoPuntual?.movimiento_id);
+check('el egreso lleva el concepto, el proveedor y la cuenta del compromiso', !!movComp && movComp.descripcion.includes('Compra probe') && movComp.descripcion.includes('Deportes SA') && movComp.cuenta.id === ctaEgreso.id && Number(movComp.monto) === 45000.5, JSON.stringify(movComp?.descripcion));
+r = await call('POST', `/tesoreria/compromisos/${compPuntual.id}/pagar`, { caja_id: cajaEf.id });
+check('un compromiso pagado no se paga dos veces (400)', r.status === 400, `status ${r.status}`);
+r = await call('PUT', `/tesoreria/compromisos/${compPuntual.id}`, { monto: 1 });
+check('ni se modifica (400)', r.status === 400, `status ${r.status}`);
+comps = (await call('GET', '/tesoreria/compromisos')).json.data;
+check('sale de los pendientes y figura entre los últimos pagos', !comps.pendientes.some(c => c.id === compPuntual.id) && comps.pagos.some(p => p.id === pagoPuntual?.movimiento_id && p.compromiso.id === compPuntual.id && p.anulado === false), 'no figura');
+
+r = await call('POST', `/tesoreria/compromisos/${compMensual.id}/pagar`, { caja_id: cajaBa.id, monto: 125000 });
+const pagoMensual = r.json.data;
+const proximoMensual = (() => { const v = new Date(`${compMensual.vencimiento.slice(0, 10)}T00:00:00Z`); const ult = new Date(Date.UTC(v.getUTCFullYear(), v.getUTCMonth() + 2, 0)).getUTCDate(); return new Date(Date.UTC(v.getUTCFullYear(), v.getUTCMonth() + 1, Math.min(diaMensual, ult))).toISOString().slice(0, 10); })();
+check('pagar uno mensual con otro importe: sigue pendiente y pasa solo al mes siguiente, el mismo día', r.status === 201 && pagoMensual?.compromiso?.estado === 'pendiente' && pagoMensual.compromiso.vencimiento.slice(0, 10) === proximoMensual && Number(pagoMensual.compromiso.monto) === 120000, `status ${r.status} venc=${pagoMensual?.compromiso?.vencimiento} esperado=${proximoMensual}`);
+check('y sale de la caja lo que realmente se pagó', Math.abs((saldoAntesComp.ba - (await saldosTes()).ba) - 125000) < 0.005, `saldo ${(await saldosTes()).ba}`);
+
+// Anular un pago devuelve el compromiso
+r = await call('POST', `/tesoreria/movimientos/${pagoPuntual?.movimiento_id}/anular`, { motivo: 'Prueba automática' });
+check('anular el pago de un compromiso puntual lo deja otra vez pendiente', r.status === 200 && (await call('GET', '/tesoreria/compromisos')).json.data.pendientes.some(c => c.id === compPuntual.id), `status ${r.status}`);
+r = await call('POST', `/tesoreria/movimientos/${pagoMensual?.movimiento_id}/anular`, { motivo: 'Prueba automática' });
+comps = (await call('GET', '/tesoreria/compromisos')).json.data;
+check('anular el último pago de uno mensual lo devuelve al mes que se había pagado', r.status === 200 && comps.pendientes.find(c => c.id === compMensual.id)?.vencimiento.slice(0, 10) === compMensual.vencimiento.slice(0, 10), `venc=${comps.pendientes.find(c => c.id === compMensual.id)?.vencimiento}`);
+check('y la plata vuelve a las cajas', Math.abs((await saldosTes()).ef - saldoAntesComp.ef) < 0.005 && Math.abs((await saldosTes()).ba - saldoAntesComp.ba) < 0.005, JSON.stringify(await saldosTes()));
+
+// Editar y dar de baja
+r = await call('PUT', `/tesoreria/compromisos/${compLejano.id}`, { monto: 9500, vencimiento: sumarDiasISO(hoyAR, 20), repeticion: 'mensual' });
+check('editar un compromiso: monto, vencimiento y repetición', r.status === 200 && Number(r.json.data?.monto) === 9500 && r.json.data.repeticion === 'mensual' && r.json.data.dia === Number(sumarDiasISO(hoyAR, 20).slice(8)) && r.json.data.tramo === 'mes', `status ${r.status} ${JSON.stringify(r.json.data)}`);
+r = await call('PUT', `/tesoreria/compromisos/${compLejano.id}`, { cuenta_id: ctaIngreso.id });
+check('no se lo pasa a una cuenta de ingreso (400)', r.status === 400, `status ${r.status}`);
+r = await call('PUT', `/tesoreria/compromisos/${compLejano.id}`, { activo: false });
+check('un compromiso se da de baja (no se borra) y deja de figurar', r.status === 200 && r.json.data?.activo === false && !(await call('GET', '/tesoreria/compromisos')).json.data.pendientes.some(c => c.id === compLejano.id), `status ${r.status}`);
+r = await call('POST', `/tesoreria/compromisos/${compLejano.id}/pagar`, { caja_id: cajaEf.id });
+check('uno dado de baja no se paga (404)', r.status === 404, `status ${r.status}`);
+// Quien solo puede ver tesorería ve los compromisos y la proyección, pero no carga ni paga
+r = await call('POST', '/roles', { nombre: 'Lector probe ' + uniq, alcance: 'todo', permisos: ['tesoreria.ver'] });
+const rolLector = r.json.data;
+r = await call('POST', '/usuarios', { nombre: 'Lector Probe', email: `lector${uniq}@test.com`, password: PROVISORIA, rol_id: rolLector?.id });
+const usrLector = r.json.data;
+const tkLector = (await entrar(`lector${uniq}@test.com`)).json.token;
+r = await call('GET', '/tesoreria/compromisos', undefined, tkLector);
+const veProyeccion = await call('GET', '/tesoreria/proyeccion', undefined, tkLector);
+check('con permiso de ver tesorería se ven los compromisos y la proyección', r.status === 200 && veProyeccion.status === 200, `status ${r.status}/${veProyeccion.status}`);
+r = await call('POST', '/tesoreria/compromisos', { concepto: 'Sin permiso probe', cuenta_id: ctaEgreso.id, monto: 10, vencimiento: hoyAR }, tkLector);
+check('pero cargar un compromiso pide el permiso de cargar movimientos (403)', r.status === 403, `status ${r.status}`);
+r = await call('POST', `/tesoreria/compromisos/${compMensual.id}/pagar`, { caja_id: cajaEf.id }, tkLector);
+check('y pagarlo también (403)', r.status === 403, `status ${r.status}`);
+if (usrLector?.id) await call('DELETE', `/usuarios/${usrLector.id}`);
+if (rolLector?.id) await call('PUT', `/roles/${rolLector.id}`, { activo: false });
+for (const c of [compPuntual, compMensual]) if (c?.id) await call('PUT', `/tesoreria/compromisos/${c.id}`, { activo: false });
+proy = (await call('GET', '/tesoreria/proyeccion')).json.data;
+check('con todo dado de baja la proyección vuelve a lo de antes', Math.abs(Number(proy.aPagar) - Number(proyAntes.aPagar)) < 0.005, JSON.stringify({ antes: proyAntes.aPagar, ahora: proy.aPagar }));
+
 // ─── Limpieza ───
 // Se restauran las opciones y los precios que la prueba cambió (los precios se anulan: no se borran)
 for (const id of preciosDePrueba) await call('PATCH', `/precios/${id}/anular`);

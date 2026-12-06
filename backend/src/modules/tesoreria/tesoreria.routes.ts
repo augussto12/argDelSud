@@ -5,12 +5,14 @@ import {
 } from "./tesoreria.controller";
 import { getCierres, postCerrarMes, postReabrirMes, postArqueo, postAnularArqueo } from "./cierres.controller";
 import { getVerificaciones, postAcreditar } from "./verificaciones.controller";
+import { getCompromisos, crearCompromiso, editarCompromiso, pagarCompromiso, getProyeccion } from "./compromisos.controller";
 import { validate } from "../../shared/middlewares/validate";
 import {
     crearMovimientoSchema, anularMovimientoSchema,
     crearCuentaSchema, editarCuentaSchema, crearCajaSchema, editarCajaSchema,
     crearCentroSchema, editarCentroSchema, editarMedioSchema,
     cerrarMesSchema, reabrirMesSchema, arqueoSchema, anularArqueoSchema,
+    crearCompromisoSchema, editarCompromisoSchema, pagarCompromisoSchema,
 } from "./tesoreria.validator";
 import { authenticateToken, requierePermiso } from "../../shared/middlewares/authMiddleware";
 
@@ -34,6 +36,13 @@ router.post("/movimientos/:id/anular", requierePermiso("tesoreria.anular"), vali
 
 // ─── Configuración ───────────────────────────────────
 // Tampoco hay DELETE: una cuenta, una caja o un centro se dan de baja con { activo: false }.
+// ─── Compromisos a pagar y proyección ────────────────
+router.get("/compromisos", requierePermiso("tesoreria.ver"), getCompromisos);
+router.get("/proyeccion", requierePermiso("tesoreria.ver"), getProyeccion);
+router.post("/compromisos", requierePermiso("tesoreria.cargar"), validate(crearCompromisoSchema), crearCompromiso);
+router.put("/compromisos/:id", requierePermiso("tesoreria.cargar"), validate(editarCompromisoSchema), editarCompromiso);
+router.post("/compromisos/:id/pagar", requierePermiso("tesoreria.cargar"), validate(pagarCompromisoSchema), pagarCompromiso);
+
 // ─── Transferencias a verificar ──────────────────────
 router.get("/verificaciones", requierePermiso("tesoreria.ver"), getVerificaciones);
 router.post("/verificaciones/:id/acreditar", requierePermiso("tesoreria.verificar"), postAcreditar);

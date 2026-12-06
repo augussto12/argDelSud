@@ -32,6 +32,39 @@ export const anularMovimientoSchema = z.object({
     motivo: textoRequerido(3, 300, "Contá por qué se anula"),
 });
 
+// ─── Compromisos a pagar ─────────────────────────────
+const repeticion = z.enum(["ninguna", "mensual"], { message: "Repetición inválida" });
+
+export const crearCompromisoSchema = z.object({
+    concepto: textoRequerido(2, 120, "Contá qué hay que pagar"),
+    proveedor: textoOpcional(120),
+    cuenta_id: id,
+    centro_id: id.nullable().optional(),
+    monto,
+    vencimiento: fechaISO("Indicá cuándo vence"),
+    repeticion: repeticion.optional(),
+    observaciones: textoOpcional(300),
+});
+
+export const editarCompromisoSchema = z.object({
+    concepto: textoRequerido(2, 120, "Contá qué hay que pagar").optional(),
+    proveedor: textoOpcional(120),
+    cuenta_id: id.optional(),
+    centro_id: id.nullable().optional(),
+    monto: monto.optional(),
+    vencimiento: fechaISO("Indicá cuándo vence").optional(),
+    repeticion: repeticion.optional(),
+    observaciones: textoOpcional(300),
+    activo: z.boolean().optional(),
+});
+
+export const pagarCompromisoSchema = z.object({
+    caja_id: id,
+    // Sin indicar: el monto del compromiso. Sirve para cuando la factura vino por otro importe.
+    monto: monto.optional(),
+    fecha: fechaISO().optional(),
+});
+
 // ─── Cierres ─────────────────────────────────────────
 export const cerrarMesSchema = z.object({
     anio: z.number().int().min(2020, "Año inválido").max(2100, "Año inválido"),

@@ -120,7 +120,7 @@ process.on("SIGINT", async () => {
  * las familias (database/11_familias.sql), las disciplinas (database/12_actividades.sql), las
  * cuotas con concepto y los precios (database/13_cuotas_conceptos.sql), los descuentos
  * (database/14_descuentos.sql), los recibos (database/15_recibos.sql), la seguridad de las
- * cuentas (database/16_seguridad_cuentas.sql) los cierres de tesorería (database/17_cierres.sql) y la verificación de transferencias (database/18_verificacion.sql).
+ * cuentas (database/16_seguridad_cuentas.sql) los cierres de tesorería (database/17_cierres.sql) la verificación de transferencias (database/18_verificacion.sql) y los compromisos a pagar (database/19_compromisos.sql).
  * Si faltan, es preferible no arrancar y decirlo claro en el log, antes que levantar
  * y que todo falle con un error genérico (sin usuarios.profesor_id no anda ni el login).
  */
@@ -148,7 +148,8 @@ async function verificarEsquema(): Promise<void> {
                 OR (table_name = 'recibos' AND column_name = 'codigo')
                 OR (table_name = 'codigos_recuperacion' AND column_name = 'huella')
                 OR (table_name = 'cierres_mes' AND column_name = 'saldos')
-                OR (table_name = 'recibo_medios' AND column_name = 'estado'))`;
+                OR (table_name = 'recibo_medios' AND column_name = 'estado')
+                OR (table_name = 'compromisos' AND column_name = 'vencimiento'))`;
     } catch (err) {
         // Base caída o sin permisos de lectura del catálogo: no se bloquea el arranque por esto
         logger.warn({ err }, "No se pudo verificar el esquema de la base");
@@ -169,6 +170,7 @@ async function verificarEsquema(): Promise<void> {
         ...(hay("codigos_recuperacion") ? [] : ["database/16_seguridad_cuentas.sql"]),
         ...(hay("cierres_mes") ? [] : ["database/17_cierres.sql"]),
         ...(hay("recibo_medios") ? [] : ["database/18_verificacion.sql"]),
+        ...(hay("compromisos") ? [] : ["database/19_compromisos.sql"]),
     ];
 
     if (faltan.length > 0) {
