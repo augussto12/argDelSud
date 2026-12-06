@@ -1681,6 +1681,36 @@ for (const c of [compPuntual, compMensual]) if (c?.id) await call('PUT', `/tesor
 proy = (await call('GET', '/tesoreria/proyeccion')).json.data;
 check('con todo dado de baja la proyección vuelve a lo de antes', Math.abs(Number(proy.aPagar) - Number(proyAntes.aPagar)) < 0.005, JSON.stringify({ antes: proyAntes.aPagar, ahora: proy.aPagar }));
 
+// ─── Reportes: cobranza del mes, deuda por antigüedad, descuentos y cobros por cobrador ───
+r = await call('GET', `/cuotas/reportes/cobranza?mes=${now.getMonth() + 1}&anio=${now.getFullYear()}`);
+const cobranza = r.json.data;
+check('cobranza del mes: por actividad, con la cuota social primero', r.status === 200 && Array.isArray(cobranza?.actividades) && cobranza.actividades.length > 0 && (cobranza.actividades[0].clave === 'social' || !cobranza.actividades.some(a => a.clave === 'social')), `status ${r.status} ${r.json.message || ''}`);
+check('los totales son la suma de las actividades, y lo cobrado nunca supera lo esperado',
+  cerca(cobranza.totales.esperado, cobranza.actividades.reduce((s, a) => s + a.esperado, 0)) && cerca(cobranza.totales.cobrado, cobranza.actividades.reduce((s, a) => s + a.cobrado, 0))
+  && cobranza.actividades.every(a => a.cobrado <= a.esperado + 0.005 && cerca(a.pendiente, a.esperado - a.cobrado) && a.porcentaje >= 0 && a.porcentaje <= 100),
+  JSON.stringify(cobranza.totales));
+check('la deuda por antigüedad trae siempre los cuatro tramos', cobranza.antiguedad.map(a => a.meses).join(',') === '0,1,2,3' && cobranza.antiguedad.every(a => a.deuda >= 0 && a.cuotas >= 0), JSON.stringify(cobranza.antiguedad));
+r = await call('GET', '/cobros/deudores');
+const deudaTotal = (Array.isArray(r.json.data) ? r.json.data : (r.json.data?.familias ?? [])).reduce((s, f) => s + Number(f.deuda ?? 0), 0);
+check('y suma lo mismo que la lista de deudores', cerca(cobranza.antiguedad.reduce((s, a) => s + a.deuda, 0), deudaTotal), `antigüedad=${cobranza.antiguedad.reduce((s, a) => s + a.deuda, 0)} deudores=${deudaTotal}`);
+check('el costo de los descuentos es la suma de cada tipo', cerca(cobranza.totalDescuentos, cobranza.descuentos.reduce((s, d) => s + d.monto, 0)) && cobranza.descuentos.every(d => d.monto > 0 && d.cuotas > 0 && d.socios > 0) && cobranza.porcentajeDescuentos >= 0 && cobranza.porcentajeDescuentos <= 100, JSON.stringify(cobranza.descuentos));
+r = await call('GET', '/cuotas/reportes/cobranza?mes=1&anio=2020');
+check('un mes sin cuotas devuelve el reporte vacío, sin romper', r.status === 200 && r.json.data?.actividades.length === 0 && r.json.data.totales.esperado === 0 && r.json.data.totales.porcentaje === 0, `status ${r.status}`);
+
+r = await call('GET', '/tesoreria/cobros-por-cobrador');
+const porCobrador = r.json.data;
+check('cobros por cobrador: lo de hoy, por persona y por medio', r.status === 200 && porCobrador?.desde === hoyAR && porCobrador.hasta === hoyAR && porCobrador.cobradores.length > 0, `status ${r.status} ${r.json.message || ''}`);
+check('cada fila suma sus medios, y el total suma las filas',
+  porCobrador.cobradores.every(c => cerca(Number(c.total), Object.values(c.medios).reduce((s, m) => s + Number(m), 0)))
+  && cerca(Number(porCobrador.total), porCobrador.cobradores.reduce((s, c) => s + Number(c.total), 0))
+  && cerca(Number(porCobrador.total), Object.values(porCobrador.totales).reduce((s, m) => s + Number(m), 0))
+  && porCobrador.recibos === porCobrador.cobradores.reduce((s, c) => s + c.recibos, 0),
+  JSON.stringify({ total: porCobrador.total, totales: porCobrador.totales }));
+r = await call('GET', '/tesoreria/cobros-por-cobrador?desde=2020-01-01&hasta=2020-01-31');
+check('un período sin cobros devuelve la lista vacía', r.status === 200 && r.json.data?.cobradores.length === 0 && Number(r.json.data.total) === 0, `status ${r.status}`);
+r = await call('GET', `/tesoreria/cobros-por-cobrador?desde=${hoyAR}&hasta=2020-01-01`);
+check('fechas al revés: 400', r.status === 400, `status ${r.status}`);
+
 // ─── Limpieza ───
 // Se restauran las opciones y los precios que la prueba cambió (los precios se anulan: no se borran)
 for (const id of preciosDePrueba) await call('PATCH', `/precios/${id}/anular`);

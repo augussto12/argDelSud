@@ -11,6 +11,8 @@ import { validate } from "../../shared/middlewares/validate";
 import { registrarPagoSchema, periodoOpcionalSchema, configuracionSchema } from "./cuotas.validator";
 import { authenticateToken, requierePermiso } from "../../shared/middlewares/authMiddleware";
 
+import { getCobranza } from "./reportes.controller";
+
 const router = Router();
 
 // Todo lo de cuotas, lectura incluida, exige permisos propios: quien no los tiene
@@ -28,6 +30,9 @@ router.delete("/pagos/:id", requierePermiso("cuotas.anular_cobro"), anularPago);
 
 // ─── El mes ──────────────────────────────────────────
 // Las cuotas se generan solas; "actualizar" genera lo que falte en el momento.
+// Reportes para la comisión: cobranza del mes, deuda por antigüedad y costo de los descuentos
+router.get("/reportes/cobranza", requierePermiso("cuotas.ver"), getCobranza);
+
 router.get("/mes", requierePermiso("cuotas.ver"), getMes);
 router.post("/mes/actualizar", requierePermiso("cuotas.ajustar"), validate(periodoOpcionalSchema), actualizarMes);
 

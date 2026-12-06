@@ -5,7 +5,7 @@ import { AuthRequest } from "../../shared/middlewares/authMiddleware";
 import { auditLog } from "../../shared/utils/auditLog";
 import { parseId } from "../../shared/utils/parseId";
 import { handleError, HttpError } from "../../shared/utils/httpError";
-import { finDeMes, hoyFecha, hoyISO, inicioDeMes, parseFecha, periodoActual } from "../../shared/utils/fechas";
+import { fechaAISO, finDeMes, hoyFecha, hoyISO, inicioDeMes, parseFecha, periodoActual } from "../../shared/utils/fechas";
 import { queryBool, queryInt, queryIntEnRango, queryString } from "../../shared/utils/parseQuery";
 import { crearContramovimiento, saldosDeCajas, totalesEntre } from "./tesoreria.service";
 import { exigirMesAbierto, ultimoMesCerrado } from "./cierres.service";
@@ -364,6 +364,66 @@ export const getReporte = async (req: AuthRequest, res: Response): Promise<void>
         });
     } catch (err) {
         handleError(res, err, "Error obteniendo el reporte de tesorería");
+    }
+};
+
+// ─── Cobros por cobrador y por medio ────────────────────────
+// Para el cierre de caja: cuánto cobró cada persona en un día (o entre dos fechas) y con qué medio.
+
+export const getCobrosPorCobrador = async (req: AuthRequest, res: Response): Promise<void> => {
+    try {
+        const desde = fechaDeQuery(req.query.desde, "desde") ?? hoyFecha();
+        const hasta = fechaDeQuery(req.query.hasta, "hasta") ?? desde;
+        if (hasta < desde) throw new HttpError(400, 'La fecha "hasta" no puede ser anterior a "desde".');
+
+        const [porMedio, porPersona, medios] = await Promise.all([
+            prisma.$queryRaw<{ usuario_id: number | null; nombre: string; medio: string; total: Decimal }[]>`
+                SELECT u.id AS usuario_id, COALESCE(u.nombre, 'Sin usuario') AS nombre, rm.medio, SUM(rm.monto) AS total
+                  FROM argentinos_del_sud.recibo_medios rm
+                  JOIN argentinos_del_sud.recibos r ON r.id = rm.recibo_id
+                  LEFT JOIN argentinos_del_sud.usuarios u ON u.id = r.registrado_por_id
+                 WHERE NOT r.anulado AND r.fecha >= ${desde}::date AND r.fecha <= ${hasta}::date
+                 GROUP BY u.id, u.nombre, rm.medio`,
+            prisma.$queryRaw<{ usuario_id: number | null; recibos: number }[]>`
+                SELECT r.registrado_por_id AS usuario_id, COUNT(*)::int AS recibos
+                  FROM argentinos_del_sud.recibos r
+                 WHERE NOT r.anulado AND r.fecha >= ${desde}::date AND r.fecha <= ${hasta}::date
+                   AND EXISTS (SELECT 1 FROM argentinos_del_sud.recibo_medios rm WHERE rm.recibo_id = r.id)
+                 GROUP BY r.registrado_por_id`,
+            prisma.medioPago.findMany({ orderBy: { nombre: "asc" }, select: { clave: true, nombre: true } }),
+        ]);
+
+        // Una fila por persona, con una columna por medio
+        const personas = new Map<string, { usuario_id: number | null; nombre: string; recibos: number; medios: Record<string, Decimal>; total: Decimal }>();
+        for (const fila of porMedio) {
+            const clave = String(fila.usuario_id);
+            const persona = personas.get(clave) ?? {
+                usuario_id: fila.usuario_id, nombre: fila.nombre, medios: {}, total: CERO,
+                recibos: porPersona.find((p) => p.usuario_id === fila.usuario_id)?.recibos ?? 0,
+            };
+            persona.medios[fila.medio] = (persona.medios[fila.medio] ?? CERO).plus(fila.total);
+            persona.total = persona.total.plus(fila.total);
+            personas.set(clave, persona);
+        }
+        const cobradores = [...personas.values()].sort((a, b) => a.nombre.localeCompare(b.nombre, "es"));
+        const usados = medios.filter((m) => cobradores.some((c) => c.medios[m.clave]));
+        const totales: Record<string, Decimal> = {};
+        for (const m of usados) totales[m.clave] = cobradores.reduce((s, c) => s.plus(c.medios[m.clave] ?? CERO), CERO);
+
+        res.json({
+            ok: true,
+            data: {
+                desde: fechaAISO(desde), hasta: fechaAISO(hasta),
+                // Solo los medios con los que se cobró algo en esas fechas
+                medios: usados,
+                cobradores,
+                totales,
+                total: cobradores.reduce((s, c) => s.plus(c.total), CERO),
+                recibos: cobradores.reduce((s, c) => s + c.recibos, 0),
+            },
+        });
+    } catch (err) {
+        handleError(res, err, "Error obteniendo los cobros por cobrador");
     }
 };
 

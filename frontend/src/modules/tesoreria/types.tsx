@@ -114,7 +114,7 @@ export interface AlumnoSearch {
   activo?: boolean;
 }
 
-export type Tab = 'cuotas' | 'deudores' | 'cuenta' | 'config';
+export type Tab = 'cuotas' | 'deudores' | 'cuenta' | 'cobranza' | 'config';
 
 export const METODOS_PAGO = ['efectivo', 'transferencia', 'debito'] as const;
 

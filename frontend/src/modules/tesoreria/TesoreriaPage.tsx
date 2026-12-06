@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { DollarSign, AlertTriangle, User, Settings, HandCoins } from 'lucide-react';
+import { DollarSign, AlertTriangle, User, Settings, HandCoins, ChartNoAxesColumn } from 'lucide-react';
 import { usePuede } from '../../shared/hooks/useAuthStore';
 import PageLoader from '../../shared/components/PageLoader';
 import { useTesoreriaCuotas } from './hooks/useTesoreriaCuotas';
@@ -10,6 +10,7 @@ import CuotasTab from './components/CuotasTab';
 import DeudoresTab from './components/DeudoresTab';
 import CuentaAlumnoTab from './components/CuentaAlumnoTab';
 import ConfiguracionTab from './components/ConfiguracionTab';
+import CobranzaTab from './components/CobranzaTab';
 import PagoModal from './components/PagoModal';
 import DetalleCuotaModal from './components/DetalleCuotaModal';
 import type { Tab, Cuota } from './types';
@@ -55,6 +56,7 @@ export default function TesoreriaPage() {
     { key: 'cuotas', label: 'Cuotas del Mes', corto: 'Cuotas', icon: DollarSign },
     { key: 'deudores', label: 'Deudores', corto: 'Deudores', icon: AlertTriangle },
     { key: 'cuenta', label: 'Cuenta Alumno', corto: 'Cuenta', icon: User },
+    { key: 'cobranza', label: 'Cobranza', corto: 'Cobranza', icon: ChartNoAxesColumn },
     ...(puedeConfigurar ? [{ key: 'config' as Tab, label: 'Configuración', corto: 'Config.', icon: Settings }] : []),
   ];
 
@@ -114,6 +116,8 @@ export default function TesoreriaPage() {
           onOpenDetalle={abrirDetalle}
         />
       )}
+
+      {activeTab === 'cobranza' && <CobranzaTab />}
 
       {activeTab === 'config' && puedeConfigurar && <ConfiguracionTab />}
 

@@ -1,6 +1,6 @@
 import { Router } from "express";
 import {
-    getResumen, getMovimientos, crearMovimiento, anularMovimiento, getFlujo, getReporte, exportarMovimientos,
+    getResumen, getMovimientos, crearMovimiento, anularMovimiento, getFlujo, getReporte, exportarMovimientos, getCobrosPorCobrador,
     getConfig, crearCuenta, editarCuenta, crearCaja, editarCaja, crearCentro, editarCentro, editarMedio,
 } from "./tesoreria.controller";
 import { getCierres, postCerrarMes, postReabrirMes, postArqueo, postAnularArqueo } from "./cierres.controller";
@@ -25,6 +25,7 @@ router.get("/resumen", requierePermiso("tesoreria.ver"), getResumen);
 router.get("/movimientos", requierePermiso("tesoreria.ver"), getMovimientos);
 router.get("/flujo", requierePermiso("tesoreria.ver"), getFlujo);
 router.get("/reporte", requierePermiso("tesoreria.ver"), getReporte);
+router.get("/cobros-por-cobrador", requierePermiso("tesoreria.ver"), getCobrosPorCobrador);
 // Cuentas, cajas y centros: hacen falta para cargar y para filtrar
 router.get("/config", requierePermiso("tesoreria.ver"), getConfig);
 router.get("/exportar", requierePermiso("tesoreria.exportar"), exportarMovimientos);

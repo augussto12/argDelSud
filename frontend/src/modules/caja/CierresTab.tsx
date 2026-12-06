@@ -9,6 +9,7 @@ import { getErrorMessage } from '../../shared/utils/apiError';
 import { capitalizar, fmtFechaDeTimestamp, fmtHoraDeTimestamp, fmtMoney, redondear } from '../../shared/utils/format';
 import MotivoModal from './MotivoModal';
 import VerificacionesSeccion from './VerificacionesSeccion';
+import CobrosPorCobrador from './CobrosPorCobrador';
 import {
   BTN_PRIMARIO, BTN_SECUNDARIO, INPUT, LABEL, TIPO_CAJA, nombreDeMes,
   type Arqueo, type Cierres, type MesDeTesoreria,
@@ -17,6 +18,7 @@ import {
 /**
  * Controles de tesorería:
  *  - Transferencias a verificar: lo cobrado con comprobante que todavía no se vio en el banco.
+ *  - Cobros por cobrador: lo que cobró cada persona en el día, para comparar con lo que rinde.
  *  - Arqueo de caja: se cuenta la plata y se compara con lo que dice el sistema.
  *  - Cierre de mes: el mes queda fijo; lo que haya que corregir se carga con fecha de hoy.
  */
@@ -63,6 +65,8 @@ export default function CierresTab({ version, onCambio }: { version: number; onC
   return (
     <div className="space-y-10">
       <VerificacionesSeccion version={version} onCambio={onCambio} />
+
+      <CobrosPorCobrador version={version} />
 
       {/* ── Arqueo de caja ── */}
       <section aria-labelledby="titulo-arqueo">
