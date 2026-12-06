@@ -84,6 +84,7 @@ model Usuario {
   cierresReabiertos   CierreMes[]  @relation("cierres_mes_reabiertos")
   arqueos             CierreCaja[] @relation("arqueos_hechos")
   arqueosAnulados     CierreCaja[] @relation("arqueos_anulados")
+  mediosVerificados   ReciboMedio[] @relation("medios_verificados")
   alumnosPortal UsuarioAlumno[]
   novedades     Novedad[]
   descuentosOtorgados DescuentoAsignado[] @relation("descuentos_otorgados")
@@ -527,8 +528,13 @@ model ReciboMedio {
   monto            Decimal @db.Decimal(12, 2)
   caja_id          Int
   numero_operacion String? @db.VarChar(60)
+  // 'acreditado' o 'a_verificar' (una transferencia que tesorería todavía no vio en el banco)
+  estado            String    @default("acreditado") @db.VarChar(15)
+  verificado_por_id Int?
+  verificado_at     DateTime? @db.Timestamp(6)
   recibo           Recibo  @relation(fields: [recibo_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   caja             Caja    @relation(fields: [caja_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  verificado_por   Usuario? @relation("medios_verificados", fields: [verificado_por_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
   @@index([recibo_id], map: "idx_recibo_medios_recibo")
   @@map("recibo_medios")
@@ -771,6 +777,8 @@ model MedioPago {
   clave   String @id @db.VarChar(30)
   nombre  String @db.VarChar(60)
   caja_id Int
+  // Los cobros con este medio quedan «a verificar» hasta que tesorería los tilda contra el banco
+  requiere_verificacion Boolean @default(false)
   caja    Caja   @relation(fields: [caja_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
   @@map("medios_pago")

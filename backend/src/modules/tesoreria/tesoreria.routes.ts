@@ -4,6 +4,7 @@ import {
     getConfig, crearCuenta, editarCuenta, crearCaja, editarCaja, crearCentro, editarCentro, editarMedio,
 } from "./tesoreria.controller";
 import { getCierres, postCerrarMes, postReabrirMes, postArqueo, postAnularArqueo } from "./cierres.controller";
+import { getVerificaciones, postAcreditar } from "./verificaciones.controller";
 import { validate } from "../../shared/middlewares/validate";
 import {
     crearMovimientoSchema, anularMovimientoSchema,
@@ -33,6 +34,10 @@ router.post("/movimientos/:id/anular", requierePermiso("tesoreria.anular"), vali
 
 // ─── Configuración ───────────────────────────────────
 // Tampoco hay DELETE: una cuenta, una caja o un centro se dan de baja con { activo: false }.
+// ─── Transferencias a verificar ──────────────────────
+router.get("/verificaciones", requierePermiso("tesoreria.ver"), getVerificaciones);
+router.post("/verificaciones/:id/acreditar", requierePermiso("tesoreria.verificar"), postAcreditar);
+
 // ─── Cierre de mes y arqueo de caja ──────────────────
 router.get("/cierres", requierePermiso("tesoreria.ver"), getCierres);
 // El arqueo lo hace quien maneja la caja; cerrar o reabrir un mes y anular un arqueo, tesorería

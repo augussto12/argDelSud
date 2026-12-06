@@ -103,6 +103,9 @@ export default function ReciboModal({ recibo: inicial, recienEmitido = false, on
         Pagó con {recibo.medios.map((m) => `${m.nombre.toLowerCase()} (${fmtMoney(m.monto)}${m.numero_operacion ? `, operación ${m.numero_operacion}` : ''})`).join(' y ')}.
         {recibo.observaciones ? ` ${recibo.observaciones}` : ''}
       </p>
+      {!recibo.anulado && recibo.medios.some((m) => m.a_verificar) && (
+        <p className="text-xs font-semibold text-warning-600 mt-1">Transferencia a verificar: tesorería todavía no confirmó que llegó al banco.</p>
+      )}
 
       {anulando ? (
         <form onSubmit={(e) => { e.preventDefault(); anular(); }} className="mt-5 border border-card rounded-xl p-3.5">

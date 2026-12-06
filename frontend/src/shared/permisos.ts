@@ -14,7 +14,7 @@ export const PERMISOS = [
   'asistencia.ver', 'asistencia.tomar',
   'cuotas.ver', 'cuotas.cobrar', 'cuotas.anular_cobro', 'cuotas.ajustar', 'cuotas.configurar',
   'descuentos.ver', 'descuentos.asignar',
-  'tesoreria.ver', 'tesoreria.cargar', 'tesoreria.anular', 'tesoreria.cuentas', 'tesoreria.exportar', 'tesoreria.cierres',
+  'tesoreria.ver', 'tesoreria.cargar', 'tesoreria.anular', 'tesoreria.cuentas', 'tesoreria.exportar', 'tesoreria.verificar', 'tesoreria.cierres',
   'novedades.publicar', 'portal.accesos',
   'tablero.ver',
   'metricas.ver',

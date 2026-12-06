@@ -54,7 +54,7 @@ export default function CajaPage() {
     { key: 'movimientos', label: 'Movimientos', icon: ListOrdered },
     { key: 'flujo', label: 'Flujo', icon: TrendingUp },
     { key: 'reporte', label: 'Por cuenta', icon: PieChart },
-    { key: 'cierres', label: 'Cierres', icon: Lock },
+    { key: 'cierres', label: 'Controles', icon: Lock },
     ...(puedeConfigurar ? [{ key: 'config' as Tab, label: 'Cuentas y cajas', icon: Settings }] : []),
   ];
 
@@ -86,7 +86,7 @@ export default function CajaPage() {
         ))}
       </div>
 
-      {tab === 'resumen' && <ResumenTab version={version} />}
+      {tab === 'resumen' && <ResumenTab version={version} onVerControles={() => setTab('cierres')} />}
       {tab === 'movimientos' && config && <MovimientosTab config={config} version={version} onCambio={refrescar} />}
       {tab === 'flujo' && <FlujoTab version={version} />}
       {tab === 'reporte' && <ReporteTab version={version} />}
@@ -155,7 +155,7 @@ function SelectorPeriodo({ mes, anio, onMes, onAnio, conTodoElAnio }: { mes: num
 
 /* ─────────────────────────── Resumen ─────────────────────────── */
 
-function ResumenTab({ version }: { version: number }) {
+function ResumenTab({ version, onVerControles }: { version: number; onVerControles: () => void }) {
   const [datos, setDatos] = useState<Resumen | null>(null);
   const [error, setError] = useState('');
 
@@ -199,6 +199,16 @@ function ResumenTab({ version }: { version: number }) {
         <Cifra titulo={`Salió en ${mesNombre}`} valor={datos.mes.egresos} tono="mal" />
         <Cifra titulo="Resultado del mes" valor={datos.mes.resultado} tono={resultado >= 0 ? 'bien' : 'mal'} />
       </div>
+
+      {datos.aVerificar && datos.aVerificar.cantidad > 0 && (
+        <div className="bg-card border border-warning-400/60 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-3">
+          <p className="text-sm text-body">
+            {datos.aVerificar.cantidad === 1 ? 'Hay 1 transferencia' : `Hay ${datos.aVerificar.cantidad} transferencias`} sin verificar contra el banco:
+          </p>
+          <p className="text-lg font-bold text-warning-600 tabular-nums">{fmtMoney(datos.aVerificar.total)}</p>
+          <button type="button" onClick={onVerControles} className="text-sm font-semibold text-accent-500 hover:underline cursor-pointer sm:ml-auto text-left">Verificarlas</button>
+        </div>
+      )}
 
       <div className="bg-card border border-card rounded-xl p-4 flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-3">
         <p className="text-sm text-body">Falta cobrar de las cuotas de {mesNombre}:</p>

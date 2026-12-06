@@ -1008,11 +1008,11 @@ check('para cobrar: lo que debe la familia, en el orden en que se paga (primero 
   r.status === 200 && r.json.data.deuda === 29500 && r.json.data.pendientes.length === 2 && r.json.data.pendientes[0].concepto === 'social' && r.json.data.saldo_a_favor === 0 && r.json.data.medios.length === 3 && r.json.data.ultimo_medio === 'efectivo',
   `status ${r.status} deuda=${r.json.data?.deuda} pendientes=${r.json.data?.pendientes?.length} ultimo=${r.json.data?.ultimo_medio}`);
 
-const cobroParcial = { familia_id: famH, medios: [{ medio: 'efectivo', monto: 10000 }, { medio: 'transferencia', monto: 5000, numero_operacion: 'OP-123' }], idempotencia: `probe-${uniq}-a` };
+const cobroParcial = { familia_id: famH, medios: [{ medio: 'efectivo', monto: 10000 }, { medio: 'transferencia', monto: 5000, numero_operacion: `OP-${uniq}-a` }], idempotencia: `probe-${uniq}-a` };
 r = await call('POST', '/cobros', cobroParcial);
 const reciboParcial = r.json.data;
 check('cobro parcial con dos medios: sale un recibo numerado y se imputa de la más vieja a la más nueva',
-  r.status === 201 && reciboParcial.numero > 0 && reciboParcial.total === 15000 && reciboParcial.items.length === 2 && reciboParcial.items.find(i => i.concepto === 'social')?.monto === 7000 && reciboParcial.items.find(i => i.concepto === 'actividad')?.monto === 8000 && reciboParcial.a_cuenta === 0 && reciboParcial.medios.length === 2 && reciboParcial.medios[1].numero_operacion === 'OP-123',
+  r.status === 201 && reciboParcial.numero > 0 && reciboParcial.total === 15000 && reciboParcial.items.length === 2 && reciboParcial.items.find(i => i.concepto === 'social')?.monto === 7000 && reciboParcial.items.find(i => i.concepto === 'actividad')?.monto === 8000 && reciboParcial.a_cuenta === 0 && reciboParcial.medios.length === 2 && reciboParcial.medios[1].numero_operacion === `OP-${uniq}-a`,
   `status ${r.status} ${r.json.message || ''} items=${JSON.stringify(reciboParcial?.items?.map(i => [i.concepto, i.monto]))}`);
 r = await call('POST', '/cobros', cobroParcial);
 check('el mismo cobro enviado dos veces (doble clic) se carga una sola', r.status === 200 && r.json.repetido === true && r.json.data.id === reciboParcial.id, `status ${r.status} repetido=${r.json.repetido}`);
@@ -1519,6 +1519,77 @@ check('la caja muestra su último arqueo vigente y el historial incluye los anul
 for (const a of [arqueoJusto, arqueoSobra]) if (a?.id) await call('POST', `/tesoreria/arqueos/${a.id}/anular`, { motivo: 'Limpieza de la prueba automática' });
 if (usrCajero?.id) await call('DELETE', `/usuarios/${usrCajero.id}`);
 if (rolCajero?.id) await call('PUT', `/roles/${rolCajero.id}`, { activo: false });
+
+// ─── Transferencias a verificar ───
+// Los recibos que crea esta parte se anulan al final.
+r = await call('GET', '/tesoreria/config');
+check('la transferencia arranca como medio que se verifica; el efectivo no', r.json.data?.medios.find(m => m.clave === 'transferencia')?.requiere_verificacion === true && r.json.data.medios.find(m => m.clave === 'efectivo')?.requiere_verificacion === false, JSON.stringify(r.json.data?.medios));
+const opVer = `OP-${uniq}`;
+const pendientesDe = async () => (await call('GET', '/tesoreria/verificaciones')).json.data;
+const antesVer = await pendientesDe();
+r = await call('POST', '/cobros', { familia_id: famA, medios: [{ medio: 'transferencia', monto: 1234, numero_operacion: opVer }], idempotencia: `ver-${uniq}-1` });
+const recVer1 = r.json.data;
+check('un cobro por transferencia emite su recibo y queda «a verificar»', r.status === 201 && recVer1?.medios?.[0]?.a_verificar === true && recVer1.medios[0].numero_operacion === opVer, `status ${r.status} ${r.json.message || ''}`);
+let listaVer = await pendientesDe();
+const medioVer1 = listaVer.pendientes.find(p => p.recibo.id === recVer1?.id);
+check('tesorería lo ve en la lista de transferencias a verificar, con familia, recibo y número de operación', !!medioVer1 && medioVer1.numero_operacion === opVer && medioVer1.recibo.familia.id === famA && medioVer1.operacion_repetida === false && listaVer.cantidad === antesVer.cantidad + 1 && Math.abs(Number(listaVer.total) - Number(antesVer.total) - 1234) < 0.005, JSON.stringify({ c: listaVer.cantidad, a: antesVer.cantidad }));
+r = await call('GET', '/tesoreria/resumen');
+check('el inicio de tesorería avisa cuánto falta verificar', r.json.data?.aVerificar?.cantidad === listaVer.cantidad && Number(r.json.data.aVerificar.total) === Number(listaVer.total), JSON.stringify(r.json.data?.aVerificar));
+r = await call('GET', `/cobros/verificar/${recVer1?.codigo}`, undefined, '');
+check('el recibo público dice que la transferencia está sujeta a verificación', r.status === 200 && r.json.data?.a_verificar === true, `status ${r.status} a_verificar=${r.json.data?.a_verificar}`);
+
+r = await call('POST', '/cobros', { familia_id: famA, medios: [{ medio: 'transferencia', monto: 1234, numero_operacion: opVer.toLowerCase() }], idempotencia: `ver-${uniq}-2` });
+check('el mismo número de operación en otro cobro: avisa antes de cobrar (409 operacion_repetida)', r.status === 409 && r.json.codigo === 'operacion_repetida' && /ya figura en el recibo/.test(r.json.message || ''), `status ${r.status} codigo=${r.json.codigo}`);
+r = await call('POST', '/cobros', { familia_id: famA, medios: [{ medio: 'transferencia', monto: 1234, numero_operacion: opVer }], idempotencia: `ver-${uniq}-2`, confirmar_operacion_repetida: true });
+const recVer2 = r.json.data;
+check('si quien cobra lo confirma, se cobra igual', r.status === 201 && recVer2?.id !== recVer1?.id, `status ${r.status} ${r.json.message || ''}`);
+listaVer = await pendientesDe();
+check('y los dos quedan marcados con el número de operación repetido', listaVer.pendientes.filter(p => p.numero_operacion === opVer && p.operacion_repetida).length === 2, JSON.stringify(listaVer.pendientes.filter(p => p.numero_operacion === opVer).map(p => p.operacion_repetida)));
+r = await call('POST', '/cobros', { familia_id: famA, medios: [{ medio: 'efectivo', monto: 500 }], idempotencia: `ver-${uniq}-3` });
+const recVer3 = r.json.data;
+check('un cobro en efectivo no pasa por la verificación', r.status === 201 && recVer3?.medios?.[0]?.a_verificar === false, `status ${r.status}`);
+
+r = await call('POST', '/roles', { nombre: 'Carga probe ' + uniq, alcance: 'todo', permisos: ['tesoreria.ver', 'tesoreria.cargar'] });
+const rolCarga = r.json.data;
+r = await call('POST', '/usuarios', { nombre: 'Carga Probe', email: `carga${uniq}@test.com`, password: PROVISORIA, rol_id: rolCarga?.id });
+const usrCarga = r.json.data;
+const tkCarga = (await entrar(`carga${uniq}@test.com`)).json.token;
+r = await call('POST', `/tesoreria/verificaciones/${medioVer1?.id}/acreditar`, {}, tkCarga);
+check('acreditar una transferencia pide su propio permiso (403)', r.status === 403, `status ${r.status}`);
+r = await call('POST', `/tesoreria/verificaciones/${medioVer1?.id}/acreditar`, {});
+check('tesorería la acredita cuando la ve en el banco', r.status === 200, `status ${r.status} ${r.json.message || ''}`);
+r = await call('POST', `/tesoreria/verificaciones/${medioVer1?.id}/acreditar`, {});
+check('una ya acreditada no se acredita de nuevo (400)', r.status === 400, `status ${r.status}`);
+listaVer = await pendientesDe();
+check('y sale de la lista de pendientes', !listaVer.pendientes.some(p => p.id === medioVer1?.id), 'sigue en la lista');
+r = await call('GET', `/cobros/recibos/${recVer1?.id}`);
+check('el recibo ya no figura a verificar', r.status === 200 && r.json.data?.medios?.[0]?.a_verificar === false, `status ${r.status}`);
+r = await call('GET', '/auditoria?accion=acreditar&limit=5');
+check('la acreditación queda en la auditoría', (r.json.data || []).some(l => l.entidad_id === medioVer1?.id), `n=${r.json.data?.length}`);
+
+// La transferencia que no llegó: se anula el recibo
+const medioVer2 = listaVer.pendientes.find(p => p.recibo.id === recVer2?.id);
+r = await call('POST', `/cobros/recibos/${recVer2?.id}/anular`, { motivo: 'Prueba automática: la transferencia no llegó' });
+check('si la transferencia no llegó, se anula el recibo', r.status === 200, `status ${r.status} ${r.json.message || ''}`);
+listaVer = await pendientesDe();
+check('y deja de figurar entre las pendientes', !listaVer.pendientes.some(p => p.recibo.id === recVer2?.id), 'sigue en la lista');
+r = await call('POST', `/tesoreria/verificaciones/${medioVer2?.id}/acreditar`, {});
+check('un cobro de un recibo anulado no se puede acreditar (400)', r.status === 400, `status ${r.status}`);
+
+// El club decide qué medios se verifican
+r = await call('PUT', '/tesoreria/medios/transferencia', {});
+check('editar un medio sin cambios: 400', r.status === 400, `status ${r.status}`);
+r = await call('PUT', '/tesoreria/medios/transferencia', { requiere_verificacion: false });
+check('el club puede dejar de verificar las transferencias', r.status === 200 && r.json.data?.requiere_verificacion === false, `status ${r.status}`);
+r = await call('POST', '/cobros', { familia_id: famA, medios: [{ medio: 'transferencia', monto: 300 }], idempotencia: `ver-${uniq}-4` });
+const recVer4 = r.json.data;
+check('y entonces un cobro por transferencia queda acreditado de entrada', r.status === 201 && recVer4?.medios?.[0]?.a_verificar === false, `status ${r.status}`);
+r = await call('PUT', '/tesoreria/medios/transferencia', { requiere_verificacion: true });
+check('se vuelve a activar la verificación', r.status === 200 && r.json.data?.requiere_verificacion === true, `status ${r.status}`);
+
+for (const rec of [recVer1, recVer3, recVer4]) if (rec?.id) await call('POST', `/cobros/recibos/${rec.id}/anular`, { motivo: 'Limpieza de la prueba automática' });
+if (usrCarga?.id) await call('DELETE', `/usuarios/${usrCarga.id}`);
+if (rolCarga?.id) await call('PUT', `/roles/${rolCarga.id}`, { activo: false });
 
 // ─── Limpieza ───
 // Se restauran las opciones y los precios que la prueba cambió (los precios se anulan: no se borran)

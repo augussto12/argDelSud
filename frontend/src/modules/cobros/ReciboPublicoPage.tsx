@@ -16,6 +16,8 @@ interface ReciboPublico {
   anulado: boolean;
   items: { alumno: string; descripcion: string; mes: number; anio: number; monto: number }[];
   medios: { nombre: string; monto: number }[];
+  /** Hay una transferencia que el club todavía no confirmó contra el banco */
+  a_verificar?: boolean;
   a_cuenta: number;
   verificadoAt: string;
 }
@@ -117,6 +119,9 @@ export default function ReciboPublicoPage() {
         <p className="text-xs text-slate-500 mt-2">
           {recibo.medios.map((m) => `${m.nombre}: ${fmtMoney(m.monto)}`).join(' · ')}
         </p>
+        {recibo.a_verificar && !recibo.anulado && (
+          <p className="text-xs text-slate-500 mt-1">El pago por transferencia queda sujeto a que el club verifique su acreditación.</p>
+        )}
 
         <div className="flex items-center gap-4 mt-5 pt-4 border-t border-slate-200">
           <QRCodeSVG value={window.location.origin + window.location.pathname} size={84} level="M" marginSize={0} title="Código QR del recibo" />

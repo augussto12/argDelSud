@@ -99,6 +99,7 @@ export const MODULOS = [
             { clave: "tesoreria.anular", nivel: "especial", nombre: "Anular un movimiento", descripcion: "Anular un ingreso o un egreso ya registrado.", sensible: true },
             { clave: "tesoreria.cuentas", nivel: "especial", nombre: "Cuentas y cajas", descripcion: "Definir el plan de cuentas, las cajas y los centros.", sensible: true },
             { clave: "tesoreria.exportar", nivel: "especial", nombre: "Descargar", descripcion: "Descargar los movimientos para Excel.", sensible: true },
+            { clave: "tesoreria.verificar", nivel: "especial", nombre: "Verificar transferencias", descripcion: "Confirmar contra el banco que llegó la plata de un cobro por transferencia.", sensible: true },
             { clave: "tesoreria.cierres", nivel: "especial", nombre: "Cerrar el mes", descripcion: "Cerrar un mes (después no admite cambios), reabrir el último y anular un arqueo de caja.", sensible: true },
         ],
     },

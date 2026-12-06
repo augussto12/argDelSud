@@ -7,20 +7,22 @@ import { useToastStore } from '../../shared/hooks/useToastStore';
 import { usePuede } from '../../shared/hooks/useAuthStore';
 import { getErrorMessage } from '../../shared/utils/apiError';
 import { capitalizar, fmtFechaDeTimestamp, fmtHoraDeTimestamp, fmtMoney, redondear } from '../../shared/utils/format';
+import MotivoModal from './MotivoModal';
+import VerificacionesSeccion from './VerificacionesSeccion';
 import {
   BTN_PRIMARIO, BTN_SECUNDARIO, INPUT, LABEL, TIPO_CAJA, nombreDeMes,
   type Arqueo, type Cierres, type MesDeTesoreria,
 } from './tipos';
 
 /**
- * Cierres de tesorería:
+ * Controles de tesorería:
+ *  - Transferencias a verificar: lo cobrado con comprobante que todavía no se vio en el banco.
  *  - Arqueo de caja: se cuenta la plata y se compara con lo que dice el sistema.
  *  - Cierre de mes: el mes queda fijo; lo que haya que corregir se carga con fecha de hoy.
  */
 
 type CajaConArqueo = Cierres['cajas'][number];
 
-const BTN_PELIGRO = 'flex-1 inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-danger-500 hover:bg-danger-600 text-white font-semibold transition-colors cursor-pointer text-sm disabled:opacity-50';
 const TITULO = 'text-lg font-bold text-heading';
 const TH = 'text-left px-4 py-3 font-semibold text-muted uppercase tracking-wider text-xs whitespace-nowrap';
 
@@ -60,6 +62,8 @@ export default function CierresTab({ version, onCambio }: { version: number; onC
 
   return (
     <div className="space-y-10">
+      <VerificacionesSeccion version={version} onCambio={onCambio} />
+
       {/* ── Arqueo de caja ── */}
       <section aria-labelledby="titulo-arqueo">
         <h2 id="titulo-arqueo" className={TITULO}>Arqueo de caja</h2>
@@ -337,46 +341,6 @@ function CerrarMesModal({ mes, onClose, onHecho }: { mes: MesDeTesoreria; onClos
         <div className="flex gap-3 pt-2">
           <button type="button" onClick={onClose} className={`${BTN_SECUNDARIO} flex-1`}>Cancelar</button>
           <button type="submit" disabled={guardando} className={`${BTN_PRIMARIO} flex-1`}><Lock size={15} /> {guardando ? 'Cerrando…' : 'Cerrar el mes'}</button>
-        </div>
-      </form>
-    </Modal>
-  );
-}
-
-/** Confirmación que pide un motivo: anular un arqueo o reabrir un mes. */
-function MotivoModal({ titulo, texto, ejemplo, boton, minimo, enviar, exito, onClose, onHecho }: {
-  titulo: string; texto: React.ReactNode; ejemplo: string; boton: string; minimo: number;
-  enviar: (motivo: string) => Promise<unknown>; exito: string; onClose: () => void; onHecho: () => void;
-}) {
-  const [motivo, setMotivo] = useState('');
-  const [guardando, setGuardando] = useState(false);
-
-  const confirmar = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (motivo.trim().length < minimo) { useToastStore.getState().warning('Contá el motivo'); return; }
-    setGuardando(true);
-    try {
-      await enviar(motivo.trim());
-      useToastStore.getState().success(exito, 'Queda registrado, con el motivo y quién lo hizo.');
-      onHecho();
-    } catch (err) {
-      useToastStore.getState().error('No se pudo completar', getErrorMessage(err));
-    } finally {
-      setGuardando(false);
-    }
-  };
-
-  return (
-    <Modal open onClose={onClose} title={capitalizar(titulo)} maxWidth="max-w-md">
-      <form onSubmit={confirmar} className="space-y-4">
-        <p className="text-sm text-body">{texto}</p>
-        <div>
-          <label htmlFor="motivo-cierre" className={LABEL}>Motivo</label>
-          <input id="motivo-cierre" className={INPUT} autoFocus maxLength={300} value={motivo} onChange={(e) => setMotivo(e.target.value)} placeholder={ejemplo} />
-        </div>
-        <div className="flex gap-3 pt-2">
-          <button type="button" onClick={onClose} className={`${BTN_SECUNDARIO} flex-1`}>Cancelar</button>
-          <button type="submit" disabled={guardando} className={BTN_PELIGRO}>{guardando ? 'Un momento…' : boton}</button>
         </div>
       </form>
     </Modal>

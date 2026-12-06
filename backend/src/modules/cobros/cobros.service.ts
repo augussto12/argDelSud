@@ -179,6 +179,10 @@ export async function aplicarSaldoAFavor(tx: Tx, familiaId: number, usuarioId: n
 
 // ─── Cobrar ──────────────────────────────────────────────────
 
+/** Estados de un medio de pago de un recibo (database/18_verificacion.sql). */
+export const ESTADO_ACREDITADO = "acreditado";
+export const ESTADO_A_VERIFICAR = "a_verificar";
+
 export interface MedioDelCobro {
     medio: string;
     monto: number;
@@ -197,6 +201,8 @@ export interface DatosDeCobro {
     usarSaldoAFavor?: boolean;
     /** false = rechaza el cobro si la plata supera lo que debe (por defecto el sobrante queda a favor) */
     permitirSobrante?: boolean;
+    /** true = cobra aunque el número de operación ya figure en otro recibo (quien cobra ya lo confirmó) */
+    confirmarOperacionRepetida?: boolean;
 }
 
 async function siguienteNumeroDeRecibo(tx: Tx): Promise<number> {
@@ -251,10 +257,29 @@ export async function cobrar(datos: DatosDeCobro): Promise<{ recibo_id: number; 
             }
 
             const cajas: number[] = [];
+            // Los medios que tesorería verifica contra el banco (la transferencia) quedan «a verificar»
+            const estados: string[] = [];
             for (const m of medios) {
-                const existe = await tx.medioPago.findUnique({ where: { clave: m.medio }, select: { clave: true } });
-                if (!existe) throw new HttpError(400, `Medio de pago inválido: ${m.medio}.`);
+                const medio = await tx.medioPago.findUnique({ where: { clave: m.medio }, select: { clave: true, requiere_verificacion: true } });
+                if (!medio) throw new HttpError(400, `Medio de pago inválido: ${m.medio}.`);
                 cajas.push(await cajaDeMedio(tx, m.medio));
+                estados.push(medio.requiere_verificacion ? ESTADO_A_VERIFICAR : ESTADO_ACREDITADO);
+            }
+
+            // Un mismo comprobante presentado dos veces: se avisa antes de cobrar
+            if (!datos.confirmarOperacionRepetida) {
+                for (const m of medios) {
+                    const operacion = m.numero_operacion?.trim();
+                    if (!operacion) continue;
+                    const previo = await tx.reciboMedio.findFirst({
+                        where: { medio: m.medio, numero_operacion: { equals: operacion, mode: "insensitive" }, recibo: { anulado: false } },
+                        select: { recibo: { select: { numero: true, fecha: true, familia: { select: { nombre: true } } } } },
+                    });
+                    if (previo) {
+                        const fecha = previo.recibo.fecha.toISOString().substring(0, 10).split("-").reverse().join("/");
+                        throw new HttpError(409, `El número de operación ${operacion} ya figura en el recibo N.º ${previo.recibo.numero} (familia ${previo.recibo.familia.nombre}, ${fecha}). Si es otro pago, confirmalo para cobrar igual.`, "operacion_repetida");
+                    }
+                }
             }
 
             const numero = await siguienteNumeroDeRecibo(tx);
@@ -269,7 +294,7 @@ export async function cobrar(datos: DatosDeCobro): Promise<{ recibo_id: number; 
                     observaciones: datos.observaciones ?? null,
                     registrado_por_id: usuarioId,
                     medios: {
-                        create: medios.map((m, i) => ({ medio: m.medio, monto: m.monto, caja_id: cajas[i], numero_operacion: m.numero_operacion ?? null })),
+                        create: medios.map((m, i) => ({ medio: m.medio, monto: m.monto, caja_id: cajas[i], numero_operacion: m.numero_operacion?.trim() || null, estado: estados[i] })),
                     },
                 },
                 select: { id: true },
@@ -400,7 +425,7 @@ const SELECT_RECIBO = {
     },
     registrado_por: { select: { id: true, nombre: true } },
     anulado_por: { select: { id: true, nombre: true } },
-    medios: { orderBy: { id: "asc" }, select: { medio: true, monto: true, numero_operacion: true } },
+    medios: { orderBy: { id: "asc" }, select: { medio: true, monto: true, numero_operacion: true, estado: true } },
     pagos: {
         orderBy: { id: "asc" },
         select: {
@@ -462,7 +487,11 @@ function presentarRecibo(r: ReciboLeido, nombresDeMedios: Map<string, string>) {
         responsable: titular,
         registrado_por: r.registrado_por,
         anulado_por: r.anulado_por,
-        medios: r.medios.map((m) => ({ medio: m.medio, nombre: nombresDeMedios.get(m.medio) ?? m.medio, monto: Number(m.monto), numero_operacion: m.numero_operacion })),
+        medios: r.medios.map((m) => ({
+            medio: m.medio, nombre: nombresDeMedios.get(m.medio) ?? m.medio, monto: Number(m.monto), numero_operacion: m.numero_operacion,
+            // Tesorería todavía no confirmó que la transferencia llegó
+            a_verificar: m.estado === ESTADO_A_VERIFICAR,
+        })),
         items,
         /** Lo que quedó a cuenta al emitirlo (pagó de más) */
         a_cuenta: pesos(total - imputado),

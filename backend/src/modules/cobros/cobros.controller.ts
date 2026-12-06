@@ -34,7 +34,7 @@ export const getParaCobrar = async (req: AuthRequest, res: Response): Promise<vo
         const [pendientes, creditos, medios, ultimo] = await Promise.all([
             pendientesDeFamilia(prisma, id),
             creditosDeFamilia(prisma, id),
-            prisma.medioPago.findMany({ orderBy: { clave: "asc" }, select: { clave: true, nombre: true } }),
+            prisma.medioPago.findMany({ orderBy: { clave: "asc" }, select: { clave: true, nombre: true, requiere_verificacion: true } }),
             // El medio con el que pagó la última vez: es el que se propone
             prisma.reciboMedio.findFirst({ where: { recibo: { familia_id: id, anulado: false } }, orderBy: { id: "desc" }, select: { medio: true } }),
         ]);
@@ -61,13 +61,15 @@ export const getParaCobrar = async (req: AuthRequest, res: Response): Promise<vo
 
 export const crearCobro = async (req: AuthRequest, res: Response): Promise<void> => {
     try {
-        const { familia_id, cuota_ids, medios, idempotencia, observaciones } = req.body as {
+        const { familia_id, cuota_ids, medios, idempotencia, observaciones, confirmar_operacion_repetida } = req.body as {
             familia_id: number; cuota_ids?: number[]; idempotencia?: string; observaciones?: string | null;
             medios: { medio: string; monto: number; numero_operacion?: string | null }[];
+            confirmar_operacion_repetida?: boolean;
         };
 
         const { recibo_id, repetido } = await cobrar({
             familiaId: familia_id, cuotaIds: cuota_ids, medios, idempotencia, observaciones, usuarioId: req.user!.id,
+            confirmarOperacionRepetida: confirmar_operacion_repetida === true,
         });
         const recibo = await leerRecibo({ id: recibo_id });
 
@@ -212,6 +214,8 @@ export const verificarRecibo = async (req: Request, res: Response): Promise<void
                 anulado: recibo.anulado,
                 items: visibles.map(({ alumno, descripcion, mes, anio, monto }) => ({ alumno, descripcion, mes, anio, monto })),
                 medios: recibo.medios.filter((m) => m.medio !== METODO_SALDO_A_FAVOR).map((m) => ({ nombre: m.nombre, monto: m.monto })),
+                // Hay una transferencia que el club todavía no confirmó contra el banco
+                a_verificar: recibo.medios.some((m) => m.a_verificar),
                 a_cuenta: recibo.a_cuenta,
                 verificadoAt: new Date().toISOString(),
             },

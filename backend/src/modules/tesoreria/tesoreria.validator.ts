@@ -93,4 +93,10 @@ export const editarCentroSchema = z.object({
     activo: z.boolean().optional(),
 });
 
-export const editarMedioSchema = z.object({ caja_id: id });
+export const editarMedioSchema = z
+    .object({
+        caja_id: id.optional(),
+        // Los cobros con este medio quedan «a verificar» hasta que tesorería los confirma contra el banco
+        requiere_verificacion: z.boolean().optional(),
+    })
+    .refine((m) => m.caja_id !== undefined || m.requiere_verificacion !== undefined, { message: "No hay nada para cambiar" });

@@ -28,7 +28,8 @@ export interface Recibo {
   responsable: { nombre: string; telefono: string | null } | null;
   registrado_por: { id: number; nombre: string } | null;
   anulado_por: { id: number; nombre: string } | null;
-  medios: { medio: string; nombre: string; monto: number; numero_operacion: string | null }[];
+  /** a_verificar: una transferencia que tesorería todavía no confirmó contra el banco */
+  medios: { medio: string; nombre: string; monto: number; numero_operacion: string | null; a_verificar?: boolean }[];
   /** Lo que se pagó con la plata de este recibo */
   items: ItemDeRecibo[];
   /** Lo que quedó a cuenta al emitirlo (pagó de más) */
@@ -59,7 +60,7 @@ export interface ParaCobrar {
   pendientes: Pendiente[];
   deuda: number;
   saldo_a_favor: number;
-  medios: { clave: string; nombre: string }[];
+  medios: { clave: string; nombre: string; requiere_verificacion?: boolean }[];
   ultimo_medio: string | null;
 }
 

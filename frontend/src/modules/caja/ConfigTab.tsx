@@ -97,11 +97,17 @@ export default function ConfigTab({ config, onCambio }: { config: Config; onCamb
         <div className="bg-card border border-card rounded-xl">
           <div className="px-4 py-3 border-b border-card">
             <p className="text-xs font-bold uppercase tracking-wider text-muted">Cobros de cuotas</p>
-            <p className="text-xs text-muted mt-0.5">A qué caja entra lo que se cobra con cada medio. Los cobros se registran solos.</p>
+            <p className="text-xs text-muted mt-0.5">A qué caja entra lo que se cobra con cada medio, y cuáles tiene que verificar tesorería contra el banco.</p>
           </div>
           {config.medios.map((m) => (
-            <div key={m.clave} className="flex items-center gap-3 px-4 py-2.5 border-b border-card last:border-b-0">
-              <span className="flex-1 text-sm font-medium text-heading">{m.nombre}</span>
+            <div key={m.clave} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-2.5 border-b border-card last:border-b-0">
+              <span className="flex-1 min-w-[110px] text-sm font-medium text-heading">{m.nombre}</span>
+              <label className="flex items-center gap-1.5 text-xs text-muted cursor-pointer whitespace-nowrap"
+                title="Los cobros con este medio quedan «a verificar» hasta que tesorería los confirma contra el banco">
+                <input type="checkbox" className="w-4 h-4 accent-accent-500" checked={m.requiere_verificacion}
+                  onChange={(e) => guardar(() => api.put(`/tesoreria/medios/${m.clave}`, { requiere_verificacion: e.target.checked }), 'Listo')} />
+                Se verifica
+              </label>
               <span className="text-xs text-muted">va a</span>
               <select className={`${INPUT} w-44`} value={m.caja_id} aria-label={`Caja para ${m.nombre}`}
                 onChange={(e) => guardar(() => api.put(`/tesoreria/medios/${m.clave}`, { caja_id: Number(e.target.value) }), 'Listo')}>

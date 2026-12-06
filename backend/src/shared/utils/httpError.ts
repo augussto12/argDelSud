@@ -7,10 +7,13 @@ import logger from "./logger";
  */
 export class HttpError extends Error {
     statusCode: number;
+    /** Clave del motivo, para que la pantalla pueda reaccionar (por ejemplo, pedir una confirmación). */
+    codigo?: string;
 
-    constructor(statusCode: number, message: string) {
+    constructor(statusCode: number, message: string, codigo?: string) {
         super(message);
         this.statusCode = statusCode;
+        this.codigo = codigo;
         this.name = "HttpError";
     }
 }
@@ -30,10 +33,10 @@ interface HandleErrorOptions {
  * terminen como un 500 genérico.
  */
 export function handleError(res: Response, err: unknown, logMessage: string, options: HandleErrorOptions = {}): void {
-    const e = err as { statusCode?: number; message?: string; code?: string };
+    const e = err as { statusCode?: number; message?: string; code?: string; codigo?: string };
 
     if (e?.statusCode && e.statusCode < 500) {
-        res.status(e.statusCode).json({ ok: false, message: e.message });
+        res.status(e.statusCode).json({ ok: false, message: e.message, ...(e.codigo ? { codigo: e.codigo } : {}) });
         return;
     }
 

@@ -5,6 +5,7 @@ import api from '../../shared/api/client';
 import Spinner from '../../shared/components/Spinner';
 import { useToastStore } from '../../shared/hooks/useToastStore';
 import { useDebounce } from '../../shared/hooks/useDebounce';
+import { showConfirm } from '../../shared/hooks/useConfirmStore';
 import { usePuede } from '../../shared/hooks/useAuthStore';
 import { getErrorMessage } from '../../shared/utils/apiError';
 import { fmtFecha, fmtMoney, hoyISO, redondear } from '../../shared/utils/format';
@@ -199,14 +200,29 @@ function CobrarAFamilia({ familiaId, onVolver }: { familiaId: number; onVolver: 
         cargar();
         return;
       }
-      const { data } = await api.post('/cobros', {
+      const cobro = {
         familia_id: familiaId,
         // Con todo tildado no hace falta nombrar las cuotas: el servidor toma todas las pendientes
         ...(datos.pendientes.length > 0 && !todas ? { cuota_ids: [...elegidas] } : {}),
         medios: medios.filter((m) => numero(m.monto) > 0).map((m) => ({ medio: m.medio, monto: numero(m.monto), numero_operacion: m.numero_operacion.trim() || null })),
         idempotencia: identificador.current,
-      });
-      setRecibo(data.data);
+      };
+      let respuesta;
+      try {
+        respuesta = await api.post('/cobros', cobro);
+      } catch (err) {
+        // El número de operación ya figura en otro recibo: puede ser el mismo comprobante presentado dos veces
+        const r = (err as { response?: { status?: number; data?: { codigo?: string; message?: string } } }).response;
+        if (r?.status !== 409 || r.data?.codigo !== 'operacion_repetida') throw err;
+        const cobrarIgual = await showConfirm({
+          title: 'Ese número de operación ya se usó',
+          message: r.data.message ?? 'El número de operación ya figura en otro recibo.',
+          confirmText: 'Cobrar igual', variant: 'danger',
+        });
+        if (!cobrarIgual) return;
+        respuesta = await api.post('/cobros', { ...cobro, confirmar_operacion_repetida: true });
+      }
+      setRecibo(respuesta.data.data);
     } catch (err) {
       useToastStore.getState().error('No se pudo cobrar', getErrorMessage(err));
       // La deuda pudo haber cambiado (otra persona cobró recién): se vuelve a leer
@@ -312,6 +328,9 @@ function CobrarAFamilia({ familiaId, onVolver }: { familiaId: number; onVolver: 
                   {m.medio !== 'efectivo' && (
                     <input type="text" value={m.numero_operacion} maxLength={60} onChange={(e) => cambiarMedio(i, 'numero_operacion', e.target.value)}
                       className={INPUT} placeholder="Número de operación (opcional)" aria-label="Número de operación" />
+                  )}
+                  {datos.medios.find((x) => x.clave === m.medio)?.requiere_verificacion && (
+                    <p className="text-xs text-muted">Queda «a verificar» hasta que tesorería confirme que llegó al banco.</p>
                   )}
                 </div>
               ))}

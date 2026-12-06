@@ -45,7 +45,26 @@ export interface Cuenta {
 }
 
 export interface Centro { id: number; nombre: string; activo: boolean }
-export interface Medio { clave: string; nombre: string; caja_id: number }
+export interface Medio {
+  clave: string; nombre: string; caja_id: number;
+  /** Los cobros con este medio quedan «a verificar» hasta que tesorería los confirma contra el banco */
+  requiere_verificacion: boolean;
+}
+
+/** Un cobro (un medio de pago de un recibo) que falta verificar contra el banco. */
+export interface Verificacion {
+  id: number;
+  medio: string;
+  nombre: string;
+  monto: string;
+  numero_operacion: string | null;
+  /** El mismo número de operación figura en otro recibo vigente */
+  operacion_repetida: boolean;
+  caja: Ref;
+  recibo: { id: number; numero: number; fecha: string; creado_at: string; familia: Ref; registrado_por: Ref | null };
+}
+
+export interface Verificaciones { cantidad: number; total: string; pendientes: Verificacion[] }
 
 export interface Periodo { anio: number; mes: number }
 
@@ -115,6 +134,8 @@ export interface Resumen {
   hoy: { ingresos: string; egresos: string; fecha: string };
   mes: Totales & { mes: number; anio: number };
   porCobrarMes: string;
+  /** Transferencias anotadas que tesorería todavía no vio en el banco */
+  aVerificar?: { cantidad: number; total: string };
   ultimos: Movimiento[];
 }
 

@@ -15,6 +15,8 @@ export const cobrarSchema = z.object({
         monto: importe("El monto debe ser mayor a 0"),
         numero_operacion: textoOpcional(60),
     })).min(1, "Indicá cómo paga").max(4, "Hasta cuatro medios de pago por recibo"),
+    // Quien cobra ya vio el aviso de que ese número de operación figura en otro recibo
+    confirmar_operacion_repetida: z.boolean().optional(),
     // Identificador único que arma la pantalla al abrir el cobro: si llega dos veces, se carga una sola
     idempotencia: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/, "Identificador de cobro inválido").optional(),
     observaciones: textoOpcional(500),

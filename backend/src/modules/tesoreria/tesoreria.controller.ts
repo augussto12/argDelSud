@@ -9,6 +9,7 @@ import { finDeMes, hoyFecha, hoyISO, inicioDeMes, parseFecha, periodoActual } fr
 import { queryBool, queryInt, queryIntEnRango, queryString } from "../../shared/utils/parseQuery";
 import { crearContramovimiento, saldosDeCajas, totalesEntre } from "./tesoreria.service";
 import { exigirMesAbierto, ultimoMesCerrado } from "./cierres.service";
+import { resumenDeVerificaciones } from "./verificaciones.controller";
 
 /**
  * Tesorería: plan de cuentas, cajas, movimientos, flujo y reportes.
@@ -63,7 +64,7 @@ export const getResumen = async (_req: AuthRequest, res: Response): Promise<void
         const hoy = hoyFecha();
         const { mes, anio } = periodoActual();
 
-        const [cajas, deHoy, delMes, pendientes, ultimos] = await Promise.all([
+        const [cajas, deHoy, delMes, pendientes, ultimos, aVerificar] = await Promise.all([
             saldosDeCajas(),
             totalesEntre(hoy, hoy),
             totalesEntre(inicioDeMes(anio, mes), finDeMes(anio, mes)),
@@ -78,6 +79,8 @@ export const getResumen = async (_req: AuthRequest, res: Response): Promise<void
                 take: 8,
                 select: SELECT_MOVIMIENTO,
             }),
+            // Transferencias anotadas que tesorería todavía no vio en el banco
+            resumenDeVerificaciones(),
         ]);
 
         const activas = cajas.filter((c) => c.activo);
@@ -95,6 +98,7 @@ export const getResumen = async (_req: AuthRequest, res: Response): Promise<void
                 hoy: { ...deHoy, fecha: hoyISO() },
                 mes: { ...delMes, resultado: delMes.ingresos.minus(delMes.egresos), mes, anio },
                 porCobrarMes,
+                aVerificar,
                 ultimos: ultimos.map(presentar),
             },
         });
@@ -395,7 +399,7 @@ export const getConfig = async (_req: AuthRequest, res: Response): Promise<void>
             }),
             saldosDeCajas(),
             prisma.centro.findMany({ orderBy: { nombre: "asc" }, select: { id: true, nombre: true, activo: true } }),
-            prisma.medioPago.findMany({ orderBy: { nombre: "asc" }, select: { clave: true, nombre: true, caja_id: true } }),
+            prisma.medioPago.findMany({ orderBy: { nombre: "asc" }, select: { clave: true, nombre: true, caja_id: true, requiere_verificacion: true } }),
             ultimoMesCerrado(),
         ]);
         // cerradoHasta: el último mes cerrado. Los movimientos nuevos llevan fecha posterior.
@@ -547,12 +551,22 @@ export const editarCentro = async (req: AuthRequest, res: Response): Promise<voi
 export const editarMedio = async (req: AuthRequest, res: Response): Promise<void> => {
     try {
         const clave = String(req.params.clave);
-        const { caja_id } = req.body;
-        const caja = await prisma.caja.findUnique({ where: { id: caja_id }, select: { activo: true, nombre: true } });
-        if (!caja || !caja.activo) throw new HttpError(400, "La caja elegida no existe o está dada de baja.");
+        const { caja_id, requiere_verificacion } = req.body as { caja_id?: number; requiere_verificacion?: boolean };
+        let cajaNombre: string | undefined;
+        if (caja_id !== undefined) {
+            const caja = await prisma.caja.findUnique({ where: { id: caja_id }, select: { activo: true, nombre: true } });
+            if (!caja || !caja.activo) throw new HttpError(400, "La caja elegida no existe o está dada de baja.");
+            cajaNombre = caja.nombre;
+        }
 
-        const medio = await prisma.medioPago.update({ where: { clave }, data: { caja_id } });
-        await auditLog({ req, accion: "editar", entidad: "medio_pago", detalle: { medio: clave, caja: caja.nombre } });
+        const medio = await prisma.medioPago.update({
+            where: { clave },
+            data: { ...(caja_id !== undefined ? { caja_id } : {}), ...(requiere_verificacion !== undefined ? { requiere_verificacion } : {}) },
+        });
+        await auditLog({
+            req, accion: "editar", entidad: "medio_pago",
+            detalle: { medio: clave, ...(cajaNombre ? { caja: cajaNombre } : {}), ...(requiere_verificacion !== undefined ? { requiere_verificacion } : {}) },
+        });
         res.json({ ok: true, data: medio });
     } catch (err) {
         handleError(res, err, "Error editando el medio de cobro", { notFound: "Medio de cobro no encontrado." });
