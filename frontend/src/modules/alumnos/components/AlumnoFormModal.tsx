@@ -106,7 +106,9 @@ export default function AlumnoFormModal({ alumno, onClose, onSaved }: Props) {
     else if (form.nombre.trim().length < 2) errs.nombre = 'Mínimo 2 caracteres';
     if (!form.apellido.trim()) errs.apellido = 'El apellido es obligatorio';
     else if (form.apellido.trim().length < 2) errs.apellido = 'Mínimo 2 caracteres';
-    if (!form.dni.trim()) errs.dni = 'El DNI es obligatorio';
+    // Un socio importado sin documento se puede seguir editando sin cargárselo
+    const puedeFaltar = isEdit && !alumno?.dni;
+    if (!form.dni.trim()) { if (!puedeFaltar) errs.dni = 'El DNI es obligatorio'; }
     else if (form.dni.trim().length < 7) errs.dni = 'El DNI debe tener al menos 7 dígitos';
     if (!form.fecha_nacimiento) errs.fecha_nacimiento = 'La fecha de nacimiento es obligatoria';
     else if (form.fecha_nacimiento > hoyISO()) errs.fecha_nacimiento = 'No puede ser una fecha futura';
@@ -126,7 +128,9 @@ export default function AlumnoFormModal({ alumno, onClose, onSaved }: Props) {
     setSaving(true);
     try {
       if (isEdit) {
-        await api.put(`/alumnos/${alumno!.id}`, { ...form, ...(elegida ? { familia_id: elegida.id } : {}) });
+        // Sin documento escrito no se manda el campo: el servidor no acepta uno vacío
+        const { dni, ...resto } = form;
+        await api.put(`/alumnos/${alumno!.id}`, { ...resto, ...(dni.trim() ? { dni } : {}), ...(elegida ? { familia_id: elegida.id } : {}) });
       } else {
         const familia = elegida
           ? { familia_id: elegida.id }
@@ -169,7 +173,7 @@ export default function AlumnoFormModal({ alumno, onClose, onSaved }: Props) {
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <FormField label="Nombre" name="nombre" value={form.nombre} onChange={cambiar} required maxLength={100} error={fieldErrors.nombre} placeholder="Ej: Juan" />
           <FormField label="Apellido" name="apellido" value={form.apellido} onChange={cambiar} required maxLength={100} error={fieldErrors.apellido} placeholder="Ej: Pérez" />
-          <FormField label="DNI" name="dni" value={form.dni} onChange={cambiar} required maxLength={9} inputMode="numeric" soloDigitos error={fieldErrors.dni} placeholder="Ej: 42567890" />
+          <FormField label="DNI" name="dni" value={form.dni} onChange={cambiar} required={!(isEdit && !alumno?.dni)} maxLength={9} inputMode="numeric" soloDigitos error={fieldErrors.dni} placeholder="Ej: 42567890" />
           <FormField label="Fecha Nacimiento" name="fecha_nacimiento" type="date" value={form.fecha_nacimiento} onChange={cambiar} required error={fieldErrors.fecha_nacimiento} max={hoyISO()} />
           <FormField label="Teléfono del alumno" name="telefono" value={form.telefono} onChange={cambiar} maxLength={15} inputMode="numeric" soloDigitos error={fieldErrors.telefono} placeholder="Si tiene uno propio" />
         </div>

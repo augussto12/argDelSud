@@ -9,7 +9,7 @@ import escudo from '../../assets/argdelsur.png';
 interface Verificacion {
   nombre: string;
   apellido: string;
-  dniFinal: string;
+  dniFinal: string | null;
   activo: boolean;
   alDia: boolean;
   actividades: string[];
@@ -79,7 +79,7 @@ export default function VerificarCarnetPage() {
                 {vigente ? 'Socio verificado' : !data.activo ? 'Socio inactivo' : 'Socio con cuota atrasada'}
               </p>
               <h1 className="text-2xl font-bold text-heading mt-1">{data.nombre} {data.apellido}</h1>
-              <p className="text-sm text-muted">DNI terminado en {data.dniFinal}</p>
+              {data.dniFinal && <p className="text-sm text-muted">DNI terminado en {data.dniFinal}</p>}
 
               <div className="grid grid-cols-2 gap-3 mt-5 text-left">
                 <div className="bg-surface rounded-xl p-3">

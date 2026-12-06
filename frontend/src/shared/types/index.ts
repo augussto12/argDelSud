@@ -22,7 +22,8 @@ export interface Alumno {
   id: number;
   nombre: string;
   apellido: string;
-  dni: string;
+  /** null = se cargó sin documento (desde una planilla) y falta completarlo */
+  dni: string | null;
   fecha_nacimiento: string;
   telefono?: string;
   telefono_tutor?: string;

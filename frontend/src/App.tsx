@@ -31,6 +31,7 @@ const MisCursosPage = lazy(() => import('./modules/profesor/MisCursosPage'));
 const PortalPage = lazy(() => import('./modules/portal/PortalPage'));
 const VerificarCarnetPage = lazy(() => import('./modules/portal/VerificarCarnetPage'));
 const MiCuentaPage = lazy(() => import('./modules/cuenta/MiCuentaPage'));
+const ImportarPage = lazy(() => import('./modules/importacion/ImportarPage'));
 const CuentaPendientePage = lazy(() => import('./modules/cuenta/CuentaPendientePage'));
 
 function PantallaCompleta({ children }: { children: React.ReactNode }) {
@@ -187,6 +188,7 @@ export default function App() {
             <Route path="/becas" element={<Navigate to="/descuentos" replace />} />
             <Route path="/metricas" element={<Seccion to="/metricas"><MetricasPage /></Seccion>} />
             <Route path="/portal-admin" element={<Seccion to="/portal-admin"><PortalAdminPage /></Seccion>} />
+            <Route path="/importar" element={<Seccion to="/importar"><ImportarPage /></Seccion>} />
             <Route path="/auditoria" element={<Seccion to="/auditoria"><AuditoriaPage /></Seccion>} />
             <Route path="/usuarios" element={<Seccion to="/usuarios"><UsuariosPage /></Seccion>} />
             <Route path="/roles" element={<Seccion to="/roles"><RolesPage /></Seccion>} />

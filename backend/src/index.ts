@@ -32,6 +32,7 @@ import portalAdminRoutes from "./modules/portal/portalAdmin.routes";
 import misCursosRoutes from "./modules/misCursos/misCursos.routes";
 import rolRoutes from "./modules/roles/roles.routes";
 import tesoreriaRoutes from "./modules/tesoreria/tesoreria.routes";
+import importacionRoutes from "./modules/importacion/importacion.routes";
 import familiaRoutes from "./modules/familias/familias.routes";
 import { completarFamilias } from "./modules/familias/familias.service";
 import { iniciarGeneracionAutomatica } from "./modules/cuotas/generacion.service";
@@ -90,6 +91,7 @@ app.use("/api/portal", portalRoutes);            // lo que ve el socio
 app.use("/api/portal-admin", portalAdminRoutes); // accesos y novedades (administración)
 app.use("/api/mis-cursos", misCursosRoutes);       // lo que ve un profesor
 app.use("/api/roles", rolRoutes);                  // roles y permisos configurables
+app.use("/api/importacion", importacionRoutes);    // carga de socios desde la planilla del club
 app.use("/api/tesoreria", tesoreriaRoutes);        // cuentas, cajas, movimientos y flujo
 app.use("/api/familias", familiaRoutes);           // familias y responsables
 

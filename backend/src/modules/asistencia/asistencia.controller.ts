@@ -9,7 +9,7 @@ import { queryInt, queryString } from "../../shared/utils/parseQuery";
 import { INSCRIPCION_VIGENTE } from "../talleres/talleres.controller";
 import { esProfesor, exigirAlumnoPropio, exigirTallerPropio, filtroTalleres } from "../../shared/utils/alcanceProfesor";
 
-type AlumnoLista = { id: number; nombre: string; apellido: string; dni: string };
+type AlumnoLista = { id: number; nombre: string; apellido: string; dni: string | null };
 
 // Pasar lista masivo (un taller, una fecha, todos los alumnos)
 export const registrarAsistencia = async (req: AuthRequest, res: Response): Promise<void> => {

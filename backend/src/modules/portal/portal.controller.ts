@@ -147,7 +147,8 @@ export const verificarCarnet = async (req: Request, res: Response): Promise<void
             data: {
                 nombre: alumno.nombre,
                 apellido: alumno.apellido,
-                dniFinal: alumno.dni.slice(-3),
+                // Un socio cargado sin documento no tiene terminación para mostrar
+                dniFinal: alumno.dni ? alumno.dni.slice(-3) : null,
                 activo: alumno.activo,
                 alDia: cuenta.alDia,
                 actividades: talleres.map((t) => t.nombre),

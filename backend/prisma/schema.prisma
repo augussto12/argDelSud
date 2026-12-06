@@ -119,7 +119,8 @@ model Alumno {
   id               Int           @id @default(autoincrement())
   nombre           String        @db.VarChar(100)
   apellido         String        @db.VarChar(100)
-  dni              String        @unique @db.VarChar(20)
+  // Puede faltar: la carga inicial desde planillas trae socios sin documento (database/20_importacion.sql)
+  dni              String?       @unique @db.VarChar(20)
   fecha_nacimiento DateTime      @db.Date
   telefono         String?       @db.VarChar(20)
   telefono_tutor   String?       @db.VarChar(20)

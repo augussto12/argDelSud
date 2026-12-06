@@ -44,6 +44,7 @@ export const MODULOS = [
         permisos: [
             { clave: "socios.ver", nivel: "ver", nombre: "Ver", descripcion: "Ver el listado y la ficha de los alumnos." },
             { clave: "socios.gestionar", nivel: "gestionar", nombre: "Gestionar", descripcion: "Crear, editar y dar de baja alumnos." },
+            { clave: "socios.importar", nivel: "especial", nombre: "Importar desde Excel", descripcion: "Cargar socios, familias, inscripciones y deuda anterior desde una planilla.", sensible: true, requiere: ["socios.gestionar"] },
         ],
     },
     {

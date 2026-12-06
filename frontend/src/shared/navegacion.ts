@@ -1,6 +1,6 @@
 import {
   LayoutDashboard, Users, GraduationCap, Building2, ClipboardCheck, DollarSign, Award,
-  Shield, ScrollText, BarChart3, Smartphone, BookOpen, KeyRound, Wallet, Home, Tag, HandCoins,
+  Shield, ScrollText, BarChart3, Smartphone, BookOpen, KeyRound, Wallet, Home, Tag, HandCoins, FileSpreadsheet,
 } from 'lucide-react';
 import type { User } from './types';
 import type { Alcance, Permiso } from './permisos';
@@ -45,6 +45,8 @@ export const SECCIONES: Seccion[] = [
   { to: '/tesoreria', label: 'Tesorería', icon: Wallet, permisos: ['tesoreria.ver'] },
   { to: '/metricas', label: 'Métricas', icon: BarChart3, permisos: ['metricas.ver'] },
   { to: '/portal-admin', label: 'Portal del Socio', icon: Smartphone, permisos: ['novedades.publicar', 'portal.accesos'] },
+  // La carga inicial de socios, familias e inscripciones desde la planilla del club
+  { to: '/importar', label: 'Importar', icon: FileSpreadsheet, permisos: ['socios.importar'], alcance: 'todo' },
   { to: '/auditoria', label: 'Auditoría', icon: ScrollText, permisos: ['auditoria.ver'] },
   { to: '/usuarios', label: 'Usuarios', icon: Shield, permisos: ['usuarios.ver'] },
   { to: '/roles', label: 'Roles y permisos', icon: KeyRound, permisos: ['roles.gestionar'] },

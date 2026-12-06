@@ -153,7 +153,9 @@ export default function AlumnosPage() {
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
                   <p className="font-semibold text-heading truncate">{a.apellido}, {a.nombre}</p>
-                  <code className="chip text-xs px-2 py-0.5 rounded-md">DNI: {a.dni}</code>
+                  {a.dni
+                    ? <code className="chip text-xs px-2 py-0.5 rounded-md">DNI: {a.dni}</code>
+                    : <span className="text-xs px-2 py-0.5 rounded-md bg-warning-100 text-warning-700 font-semibold">Falta documento</span>}
                 </div>
                 <div className="flex gap-1 shrink-0">{acciones(a, 18)}</div>
               </div>
@@ -203,7 +205,9 @@ export default function AlumnosPage() {
                     <td className="px-4 py-3 font-semibold text-heading">{a.apellido}</td>
                     <td className="px-4 py-3 text-body">{a.nombre}</td>
                     <td className="px-4 py-3">
-                      <code className="chip text-xs px-2 py-0.5 rounded-md">{a.dni}</code>
+                      {a.dni
+                        ? <code className="chip text-xs px-2 py-0.5 rounded-md">{a.dni}</code>
+                        : <span className="text-xs px-2 py-0.5 rounded-md bg-warning-100 text-warning-700 font-semibold whitespace-nowrap">Falta documento</span>}
                     </td>
                     {!esProfesor && (
                       <td className="px-4 py-3 hidden lg:table-cell">

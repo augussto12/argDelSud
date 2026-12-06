@@ -1711,6 +1711,97 @@ check('un período sin cobros devuelve la lista vacía', r.status === 200 && r.j
 r = await call('GET', `/tesoreria/cobros-por-cobrador?desde=${hoyAR}&hasta=2020-01-01`);
 check('fechas al revés: 400', r.status === 400, `status ${r.status}`);
 
+// ─── Importación de socios desde la planilla ───
+// Los socios que crea esta parte se dan de baja al final y su saldo anterior se anula.
+r = await call('GET', '/importacion/socios/plantilla');
+const plantilla = r.json.data;
+check('planilla modelo: las columnas y las actividades que se pueden nombrar', r.status === 200 && plantilla?.columnas.length === 11 && plantilla.columnas[0].clave === 'apellido' && plantilla.actividades.length > 0 && plantilla.maximoDeFilas === 2000, `status ${r.status} ${r.json.message || ''}`);
+const actImp = plantilla.actividades[0];
+const apeImp = 'Importado' + uniq;
+// Documentos de nueve cifras: no chocan con los que usan las otras partes de la prueba
+const dniImpA = '10' + uniq, dniImpB = '11' + uniq, dniImpResp = '12' + uniq;
+const buscarImp = async (texto) => (await call('GET', `/alumnos?search=${encodeURIComponent(texto)}`)).json.data || [];
+const planilla = [
+  { fila: 2, apellido: apeImp, nombre: 'Uno', documento: dniImpA.replace(/(\d{2})(\d{3})(\d{3})/, '$1.$2.$3'), nacimiento: '15/03/2014', actividad: actImp, responsable: 'Mamá Importada', documento_responsable: dniImpResp, telefono_responsable: '223 15 5' + uniq.slice(0, 6), mail_responsable: `IMP${uniq}@test.com`, domicilio: 'Paso 1234', saldo_anterior: '24.000' },
+  { fila: 3, apellido: apeImp, nombre: 'Dos', documento: Number(dniImpB), nacimiento: '2016-07-01', documento_responsable: dniImpResp },
+  { fila: 4, apellido: 'Sindoc' + uniq, nombre: 'Tres', documento: '', nacimiento: '1/2/2015' },
+  { fila: 5, apellido: 'Mal' + uniq, nombre: '', documento: '12', nacimiento: 'ayer' },
+  { fila: 6, apellido: 'Otra' + uniq, nombre: 'Act', documento: '13' + uniq, nacimiento: '10/10/2013', actividad: 'Actividad inexistente ' + uniq },
+  { fila: 7, apellido: '', nombre: null },
+  { fila: 8, apellido: apeImp, nombre: 'Repetido', documento: dniImpA, nacimiento: '15/03/2014' },
+];
+r = await call('POST', '/importacion/socios/revisar', { filas: planilla });
+let rev = r.json.data;
+check('vista previa: cuenta socios nuevos, familias, inscripciones, saldo y filas con error (la vacía no cuenta)',
+  r.status === 200 && rev?.resumen.filas === 6 && rev.resumen.conError === 3 && rev.resumen.nuevos === 3 && rev.resumen.sinDocumento === 1
+  && rev.resumen.familiasNuevas === 2 && rev.resumen.inscripciones === 1 && rev.resumen.saldo.socios === 1 && rev.resumen.saldo.total === 24000,
+  `status ${r.status} ${JSON.stringify(rev?.resumen)} ${r.json.message || ''}`);
+const filaRev = (n) => rev.filas.find(f => f.fila === n);
+check('cada fila con error dice qué corregir', filaRev(5)?.estado === 'error' && /nombre/.test(filaRev(5).errores.join(' ')) && /DNI/.test(filaRev(5).errores.join(' ')) && /no se entiende/.test(filaRev(5).errores.join(' '))
+  && /No existe la actividad/.test(filaRev(6)?.errores.join(' ')) && /ya está en la fila 2/.test(filaRev(8)?.errores.join(' ')), JSON.stringify([filaRev(5)?.errores, filaRev(6)?.errores, filaRev(8)?.errores]));
+check('y las que entran dicen qué va a pasar', filaRev(2)?.estado === 'nuevo' && /familia nueva/.test(filaRev(2).cambios.join(' ')) && /Se inscribe en/.test(filaRev(2).cambios.join(' ')) && /saldo anterior de \$24\.000/.test(filaRev(2).cambios.join(' ')) && /Falta el documento/.test(filaRev(4)?.avisos.join(' ')), JSON.stringify({ actividad: actImp, fila2: filaRev(2) }));
+check('la vista previa no graba nada', (await buscarImp(apeImp)).length === 0, 'ya hay socios');
+
+r = await call('POST', '/importacion/socios/aplicar', { filas: planilla });
+check('importar: entran las filas sin error y las otras se saltean', r.status === 200 && r.json.data?.resumen.nuevos === 3 && r.json.data.resumen.conError === 3 && r.json.data.fallidas === 0, `status ${r.status} ${JSON.stringify(r.json.data?.resumen)} ${r.json.message || ''}`);
+let importados = await buscarImp(apeImp);
+const impUno = importados.find(a => a.nombre === 'Uno'), impDos = importados.find(a => a.nombre === 'Dos');
+check('los hermanos quedan en la misma familia, con el documento sin puntos', importados.length === 2 && impUno?.dni === dniImpA && impDos?.dni === dniImpB && !!impUno.familia?.id && impUno.familia.id === impDos.familia?.id, JSON.stringify(importados.map(a => [a.nombre, a.dni, a.familia?.id])));
+r = await call('GET', `/familias/${impUno?.familia?.id}`);
+const respImp = r.json.data?.responsables?.[0];
+check('la familia lleva el apellido y al responsable con sus datos limpios', r.status === 200 && r.json.data?.nombre === apeImp && respImp?.nombre === 'Mamá Importada' && respImp.dni === dniImpResp && /^\d+$/.test(respImp.telefono || '') && respImp.email === `imp${uniq}@test.com`, JSON.stringify(respImp));
+r = await call('GET', `/cobros/familia/${impUno?.familia?.id}`);
+const saldoImp = (r.json.data?.pendientes || []).find(p => p.descripcion === 'Saldo anterior');
+check('el saldo anterior queda como un cargo pendiente del socio', r.status === 200 && Number(saldoImp?.saldo) === 24000, JSON.stringify(r.json.data?.pendientes?.map(p => [p.descripcion, p.saldo])));
+const sinDoc = (await buscarImp('Sindoc' + uniq))[0];
+check('el socio sin documento se cargó igual, en su propia familia', !!sinDoc && sinDoc.dni === null && !!sinDoc.familia?.id && sinDoc.familia.id !== impUno?.familia?.id, JSON.stringify(sinDoc));
+r = await call('GET', '/auditoria?accion=importar&limit=3');
+check('la importación queda en la auditoría', (r.json.data || []).some(l => l.detalle?.nuevos === 3), `n=${r.json.data?.length}`);
+
+// Repetible: subir la misma planilla no duplica nada
+r = await call('POST', '/importacion/socios/aplicar', { filas: planilla });
+check('subir la misma planilla otra vez no cambia nada', r.status === 200 && r.json.data?.resumen.nuevos === 0 && r.json.data.resumen.actualizan === 0 && r.json.data.resumen.iguales === 3 && (await buscarImp(apeImp)).length === 2 && (await buscarImp('Sindoc' + uniq)).length === 1, JSON.stringify(r.json.data?.resumen));
+
+// Una planilla corregida actualiza
+const corregida = [
+  { ...planilla[0], saldo_anterior: 30000 },
+  { ...planilla[1], nombre: 'Dos Cambiado' },
+  { ...planilla[2], documento: '14' + uniq },
+];
+r = await call('POST', '/importacion/socios/revisar', { filas: corregida });
+rev = r.json.data;
+check('la planilla corregida actualiza: saldo, nombre y documento que faltaba', r.status === 200 && rev?.resumen.actualizan === 3 && rev.resumen.nuevos === 0 && /saldo anterior pasa de \$24\.000 a \$30\.000/.test(filaRev(2)?.cambios.join(' ')) && /Pasa a llamarse/.test(filaRev(3)?.cambios.join(' ')) && /completa el documento/.test(filaRev(4)?.cambios.join(' ')), JSON.stringify(rev?.filas.map(f => f.cambios)));
+r = await call('POST', '/importacion/socios/aplicar', { filas: corregida });
+importados = await buscarImp(apeImp);
+r = await call('GET', `/cobros/familia/${impUno?.familia?.id}`);
+check('y queda grabado', importados.some(a => a.nombre === 'Dos Cambiado') && (await buscarImp('Sindoc' + uniq))[0]?.dni === '14' + uniq && Number((r.json.data?.pendientes || []).find(p => p.descripcion === 'Saldo anterior')?.saldo) === 30000, JSON.stringify(importados.map(a => a.nombre)));
+
+// Lo que no entra
+r = await call('POST', '/importacion/socios/revisar', { filas: [{ fila: 2, apellido: 'Distinto', nombre: 'Persona', documento: dniImpA, nacimiento: '1/1/2010' }] });
+check('un documento que ya es de otro socio con otro nombre: error, no lo renombra', r.json.data?.filas[0]?.estado === 'error' && /ya es de/.test(r.json.data.filas[0].errores.join(' ')), JSON.stringify(r.json.data?.filas[0]));
+r = await call('POST', '/importacion/socios/revisar', { filas: [] });
+check('planilla sin filas: 400', r.status === 400, `status ${r.status}`);
+r = await call('POST', '/importacion/socios/revisar', { filas: Array.from({ length: 2001 }, (_, i) => ({ fila: i + 2, apellido: 'A' })) });
+check('más de 2000 filas: 400', r.status === 400, `status ${r.status}`);
+r = await call('POST', '/roles', { nombre: 'Secretaría probe ' + uniq, alcance: 'todo', permisos: ['socios.ver', 'socios.gestionar'] });
+const rolSecre = r.json.data;
+r = await call('POST', '/usuarios', { nombre: 'Secre Probe', email: `secre${uniq}@test.com`, password: PROVISORIA, rol_id: rolSecre?.id });
+const usrSecre = r.json.data;
+const tkSecre = (await entrar(`secre${uniq}@test.com`)).json.token;
+r = await call('POST', '/importacion/socios/revisar', { filas: corregida }, tkSecre);
+check('importar pide su propio permiso: gestionar socios no alcanza (403)', r.status === 403, `status ${r.status}`);
+if (usrSecre?.id) await call('DELETE', `/usuarios/${usrSecre.id}`);
+if (rolSecre?.id) await call('PUT', `/roles/${rolSecre.id}`, { activo: false });
+
+// Limpieza: se anula el saldo anterior y se dan de baja los socios importados
+r = await call('GET', `/cobros/familia/${impUno?.familia?.id}`);
+for (const p of (r.json.data?.pendientes || [])) await call('PATCH', `/cuotas/${p.id}/anular`);
+for (const a of [...importados, ...(await buscarImp('Sindoc' + uniq))]) {
+  r = await call('GET', `/cobros/familia/${a.familia?.id}`);
+  for (const p of (r.json.data?.pendientes || [])) await call('PATCH', `/cuotas/${p.id}/anular`);
+  await call('DELETE', `/alumnos/${a.id}`);
+}
+
 // ─── Limpieza ───
 // Se restauran las opciones y los precios que la prueba cambió (los precios se anulan: no se borran)
 for (const id of preciosDePrueba) await call('PATCH', `/precios/${id}/anular`);

@@ -289,7 +289,7 @@ export const getDeudores = async (req: AuthRequest, res: Response): Promise<void
         });
 
         type DeudorAcumulado = {
-            alumno: { id: number; nombre: string; apellido: string; dni: string; activo: boolean; familia: { id: number; nombre: string } | null };
+            alumno: { id: number; nombre: string; apellido: string; dni: string | null; activo: boolean; familia: { id: number; nombre: string } | null };
             talleres: Set<string>;
             cuotas: { id: number; mes: number; anio: number; concepto: string; monto_final: Decimal; abonado: Decimal; saldo: Decimal; taller: string }[];
             deudaTotal: Decimal;

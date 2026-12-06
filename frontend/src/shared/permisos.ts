@@ -8,7 +8,7 @@
  * La suite backend/scripts/api-check.mjs verifica que esta lista y el catálogo coincidan.
  */
 export const PERMISOS = [
-  'socios.ver', 'socios.gestionar',
+  'socios.ver', 'socios.gestionar', 'socios.importar',
   'actividades.ver', 'actividades.gestionar', 'actividades.inscribir',
   'personal.ver', 'personal.gestionar',
   'asistencia.ver', 'asistencia.tomar',
