@@ -9,14 +9,8 @@
     <meta name="description" content="Sistema de gestión del Club Argentinos del Sud: alumnos, talleres, asistencia y tesorería." />
     <meta name="robots" content="noindex, nofollow" />
     <title>Argentinos del Sud — Gestión</title>
-    <script>
-      // Aplica el tema guardado antes de pintar, para que no parpadee en blanco al recargar en modo oscuro
-      try {
-        var t = localStorage.getItem('theme');
-        if (!t) t = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-        document.documentElement.setAttribute('data-theme', t);
-      } catch (e) {}
-    </script>
+    <!-- Aplica el tema guardado antes de pintar (ver public/tema.js) -->
+    <script src="/tema.js"></script>
   </head>
   <body>
     <div id="root"></div>

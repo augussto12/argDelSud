@@ -1,7 +1,8 @@
 # ═══════════════════════════════════════════════
 # Backend — Node.js + Prisma
 # ═══════════════════════════════════════════════
-FROM node:20-alpine
+# Node 24 es la versión con soporte de largo plazo (hasta abril de 2028). La 20 ya no recibe parches.
+FROM node:24-alpine
 
 WORKDIR /app
 
@@ -17,6 +18,10 @@ RUN npx prisma generate
 COPY src ./src
 COPY tsconfig.json ./
 RUN npm run build
+
+# El proceso no corre como root: si alguien lograra ejecutar código dentro del contenedor,
+# no puede modificar la aplicación ni el sistema. No hace falta escribir en disco (el log va a la salida).
+USER node
 
 EXPOSE 3000
 
