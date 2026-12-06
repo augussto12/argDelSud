@@ -2,14 +2,17 @@ import { useState } from 'react';
 import { Navigate } from 'react-router-dom';
 import { useAuthStore } from '../../shared/hooks/useAuthStore';
 import { homeDeUsuario } from '../../shared/navegacion';
-import { Mail, Lock, Eye, EyeOff, ChevronRight } from 'lucide-react';
+import { Mail, Lock, Eye, EyeOff, ChevronRight, ShieldCheck, KeyRound, ArrowLeft } from 'lucide-react';
 import escudo from '../../assets/argdelsur.png';
 
 export default function LoginPage() {
-  const { login, isLoading, error, aviso, user, token, estado } = useAuthStore();
+  const { login, verificarCodigo, cancelarDosPasos, desafio, isLoading, error, aviso, user, token, estado } = useAuthStore();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  // Segundo paso: el código de la app o, si no tiene el teléfono, uno de recuperación
+  const [codigo, setCodigo] = useState('');
+  const [conRecuperacion, setConRecuperacion] = useState(false);
 
   // Cada uno entra a la primera sección que puede ver: tablero, mis cursos, el portal…
   if (user) return <Navigate to={homeDeUsuario(user)} replace />;
@@ -18,8 +21,29 @@ export default function LoginPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setCodigo('');
+    setConRecuperacion(false);
     await login(email, password);
   };
+
+  const handleCodigo = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await verificarCodigo(codigo);
+    setCodigo('');
+  };
+
+  const volver = () => {
+    setPassword('');
+    setCodigo('');
+    cancelarDosPasos();
+  };
+
+  const spinner = (
+    <svg className="login-spinner" viewBox="0 0 24 24">
+      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" />
+      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
+    </svg>
+  );
 
   return (
     <div className="login-scene">
@@ -46,8 +70,12 @@ export default function LoginPage() {
         {/* Form card */}
         <div className="login-card">
           <div className="login-card-header">
-            <h2 className="login-card-title">Iniciar Sesión</h2>
-            <p className="login-card-desc">Ingresá tus credenciales para continuar</p>
+            <h2 className="login-card-title">{desafio ? 'Verificación en dos pasos' : 'Iniciar Sesión'}</h2>
+            <p className="login-card-desc">
+              {!desafio ? 'Ingresá tus credenciales para continuar'
+                : conRecuperacion ? 'Escribí uno de los códigos de recuperación que guardaste al activarla'
+                : 'Abrí la app de códigos en tu teléfono y escribí el número de seis dígitos'}
+            </p>
           </div>
 
           {/* Aviso (ej: la sesión venció) */}
@@ -63,6 +91,46 @@ export default function LoginPage() {
             </div>
           )}
 
+          {desafio ? (
+            <form onSubmit={handleCodigo} className="login-form">
+              <div className="login-field">
+                <label htmlFor="login-codigo" className="login-label">{conRecuperacion ? 'Código de recuperación' : 'Código de la app'}</label>
+                <div className="login-input-wrap">
+                  {conRecuperacion ? <KeyRound className="login-input-icon" /> : <ShieldCheck className="login-input-icon" />}
+                  {/* key: al cambiar de tipo de código el campo arranca vacío y con el foco */}
+                  <input
+                    key={conRecuperacion ? 'recuperacion' : 'app'}
+                    id="login-codigo"
+                    type="text"
+                    inputMode={conRecuperacion ? 'text' : 'numeric'}
+                    value={codigo}
+                    onChange={(e) => setCodigo(conRecuperacion ? e.target.value.toUpperCase() : e.target.value.replace(/D/g, '').slice(0, 6))}
+                    placeholder={conRecuperacion ? 'XXXX-XXXX-XX' : '000000'}
+                    autoComplete="one-time-code"
+                    maxLength={conRecuperacion ? 20 : 6}
+                    autoFocus
+                    required
+                    className="login-input login-input--codigo"
+                  />
+                </div>
+              </div>
+
+              <div className="login-submit-wrap">
+                <button id="login-codigo-submit" type="submit" disabled={isLoading || codigo.length < 6} className="login-btn">
+                  {isLoading ? <>{spinner}<span>Verificando...</span></> : <><span>Ingresar</span><ChevronRight className="w-5 h-5 opacity-70" /></>}
+                </button>
+              </div>
+
+              <div className="login-links">
+                <button type="button" className="login-link" onClick={() => { setConRecuperacion(!conRecuperacion); setCodigo(''); }}>
+                  {conRecuperacion ? 'Usar el código de la app' : 'No tengo el teléfono: usar un código de recuperación'}
+                </button>
+                <button type="button" className="login-link login-link--suave" onClick={volver}>
+                  <ArrowLeft className="w-3.5 h-3.5" /> Volver
+                </button>
+              </div>
+            </form>
+          ) : (
           <form onSubmit={handleSubmit} className="login-form">
             {/* Email */}
             <div className="login-field">
@@ -119,10 +187,7 @@ export default function LoginPage() {
               >
                 {isLoading ? (
                   <>
-                    <svg className="login-spinner" viewBox="0 0 24 24">
-                      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" />
-                      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
-                    </svg>
+                    {spinner}
                     <span>Ingresando...</span>
                   </>
                 ) : (
@@ -134,6 +199,7 @@ export default function LoginPage() {
               </button>
             </div>
           </form>
+          )}
         </div>
 
         {/* Footer */}

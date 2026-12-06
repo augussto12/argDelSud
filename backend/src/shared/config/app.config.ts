@@ -23,10 +23,11 @@ export const config = {
             windowMs: 15 * 60 * 1000, // 15 minutos
             max: 3000,
         },
-        // Intentos de login FALLIDOS por IP (los correctos no cuentan).
+        // Intentos de login FALLIDOS por IP (los correctos no cuentan). Aparte, cada cuenta
+        // se bloquea sola a los cinco intentos (ver modules/auth/cuenta.service.ts).
         auth: {
             windowMs: 15 * 60 * 1000,
-            max: 20,
+            max: env.LOGIN_INTENTOS_POR_IP,
         },
     },
 

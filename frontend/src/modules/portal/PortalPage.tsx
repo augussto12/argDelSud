@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { QRCodeSVG } from 'qrcode.react';
 import {
-  Home, Receipt, ClipboardCheck, IdCard, LogOut, Moon, Sun, Check, X as XIcon,
+  Home, Receipt, ClipboardCheck, IdCard, LogOut, Moon, Sun, Check, X as XIcon, UserCog,
   Clock, CircleCheck, CircleAlert, Megaphone, RefreshCw, CreditCard,
 } from 'lucide-react';
 import api from '../../shared/api/client';
@@ -93,6 +94,10 @@ export default function PortalPage() {
               className="p-2 rounded-lg text-white/60 hover:text-white hover:bg-white/10 transition-colors cursor-pointer">
               {theme === 'light' ? <Moon size={18} /> : <Sun size={18} />}
             </button>
+            <Link to="/portal/cuenta" aria-label="Mi cuenta" title="Mi cuenta: contraseña y seguridad"
+              className="p-2 rounded-lg text-white/60 hover:text-white hover:bg-white/10 transition-colors">
+              <UserCog size={18} />
+            </Link>
             <button onClick={logout} aria-label="Cerrar sesión" title="Cerrar sesión"
               className="p-2 rounded-lg text-white/60 hover:text-white hover:bg-white/10 transition-colors cursor-pointer">
               <LogOut size={18} />

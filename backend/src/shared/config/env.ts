@@ -7,6 +7,9 @@ const envSchema = z.object({
     PORT: z.coerce.number().default(3000),
     NODE_ENV: z.enum(["development", "production"]).default("development"),
     FRONTEND_URL: z.string().default(""),
+    // Intentos de ingreso fallidos que se le aceptan a una misma dirección cada 15 minutos.
+    // Solo conviene subirlo para correr las pruebas automáticas, que fallan a propósito muchas veces.
+    LOGIN_INTENTOS_POR_IP: z.coerce.number().int().min(1).default(20),
 });
 
 function validateEnv() {

@@ -8,6 +8,7 @@ import { parseId } from "../../shared/utils/parseId";
 import { handleError, HttpError } from "../../shared/utils/httpError";
 import { queryString } from "../../shared/utils/parseQuery";
 import { config } from "../../shared/config/app.config";
+import { problemaDePassword } from "../../shared/seguridad/password";
 
 // Administración del portal: quién puede entrar (accesos) y qué se publica (novedades).
 
@@ -103,10 +104,12 @@ export const crearAcceso = async (req: AuthRequest, res: Response): Promise<void
         await verificarEmailLibre(email);
         await verificarFamilia(familia_id);
 
+        const problema = problemaDePassword(password, { email });
+        if (problema) throw new HttpError(400, problema);
         const hash = await bcrypt.hash(password, config.bcrypt.saltRounds);
 
         const usuario = await prisma.usuario.create({
-            data: { nombre, email, password: hash, rol_id, familia_id },
+            data: { nombre, email, password: hash, rol_id, familia_id, debe_cambiar_password: true },
             select: SELECT_ACCESO,
         });
 
@@ -131,7 +134,16 @@ export const editarAcceso = async (req: AuthRequest, res: Response): Promise<voi
         if (resto.familia_id) await verificarFamilia(resto.familia_id);
 
         const data: Prisma.UsuarioUncheckedUpdateInput = { ...resto };
-        if (password) data.password = await bcrypt.hash(password, config.bcrypt.saltRounds);
+        if (password) {
+            const problema = problemaDePassword(password, { email: resto.email });
+            if (problema) throw new HttpError(400, problema);
+            data.password = await bcrypt.hash(password, config.bcrypt.saltRounds);
+            // Blanqueo: es provisoria, la familia elige la suya al entrar, y las sesiones abiertas dejan de valer
+            data.debe_cambiar_password = true;
+            data.password_cambiada_at = new Date();
+            data.intentos_fallidos = 0;
+            data.bloqueado_hasta = null;
+        }
 
         const usuario = await prisma.usuario.update({ where: { id }, data, select: SELECT_ACCESO });
 

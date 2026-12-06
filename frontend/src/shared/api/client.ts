@@ -23,16 +23,30 @@ api.interceptors.request.use((config) => {
 let onSesionExpirada: (() => void) | null = null;
 export const setOnSesionExpirada = (handler: () => void) => { onSesionExpirada = handler; };
 
+/**
+ * El backend responde 403 con `codigo` cuando la cuenta tiene algo pendiente antes de poder
+ * usar el sistema: elegir una contraseña nueva ("cambiar_password") o activar la verificación
+ * en dos pasos ("activar_2fa"). Puede pasar con la sesión abierta (un administrador le puso
+ * otra contraseña, o al rol se le empezó a exigir los dos pasos): useAuthStore registra acá
+ * cómo volver a leer el usuario, y con eso aparece la pantalla que corresponde.
+ */
+const PENDIENTES = ['cambiar_password', 'activar_2fa'];
+let onCuentaPendiente: (() => void) | null = null;
+export const setOnCuentaPendiente = (handler: () => void) => { onCuentaPendiente = handler; };
+
 api.interceptors.response.use(
   (response) => response,
   (error) => {
     const status = error.response?.status;
-    const isLoginRequest = error.config?.url?.includes('/auth/login');
+    const url: string = error.config?.url ?? '';
+    // En el ingreso (contraseña o código) un 401 es "dato incorrecto", no una sesión vencida
+    const esIngreso = url.includes('/auth/login') || url.includes('/auth/2fa/verificar');
 
-    if (status === 401 && !isLoginRequest) {
+    if (status === 401 && !esIngreso) {
       localStorage.removeItem('token');
       onSesionExpirada?.();
     }
+    if (status === 403 && PENDIENTES.includes(error.response?.data?.codigo)) onCuentaPendiente?.();
 
     return Promise.reject(error);
   }

@@ -23,6 +23,7 @@ database/
 ├── 13_cuotas_conceptos.sql ← Cuota social y de actividad, precios con vigencia y configuración del club
 ├── 14_descuentos.sql   ← Tipos de descuento, reglas (hermano, segunda actividad) y descuentos asignados
 ├── 15_recibos.sql      ← Recibos numerados por familia, medios de pago y saldo a favor
+├── 16_seguridad_cuentas.sql ← Cambio de contraseña obligatorio, bloqueo por intentos y verificación en dos pasos
 └── 99_drop_all.sql     ← ⚠️ Elimina todo (solo en dev)
 ```
 
@@ -44,9 +45,10 @@ psql -U user -d mydb -f database/12_actividades.sql
 psql -U user -d mydb -f database/13_cuotas_conceptos.sql
 psql -U user -d mydb -f database/14_descuentos.sql
 psql -U user -d mydb -f database/15_recibos.sql
+psql -U user -d mydb -f database/16_seguridad_cuentas.sql
 ```
 
-El **09** va después del seed: les carga los permisos a los roles que el seed crea. Del **10** al **15** van en ese orden, cada uno después del anterior.
+El **09** va después del seed: les carga los permisos a los roles que el seed crea. Del **10** al **16** van en ese orden, cada uno después del anterior.
 
 ### Actualizar una base que ya existe
 
@@ -64,12 +66,19 @@ psql -U user -d mydb -f database/12_actividades.sql
 psql -U user -d mydb -f database/13_cuotas_conceptos.sql
 psql -U user -d mydb -f database/14_descuentos.sql
 psql -U user -d mydb -f database/15_recibos.sql
+psql -U user -d mydb -f database/16_seguridad_cuentas.sql
 ```
 
 Todos se pueden correr más de una vez y ninguno borra nada. Se corren con el usuario dueño de las tablas (`postgres`),
 en este orden, **antes** de subir el backend nuevo.
 
-- **06**, **08**, **09** y del **10** al **15** son obligatorios: sin ellos el backend no arranca (y dice cuál falta).
+- **06**, **08**, **09** y del **10** al **16** son obligatorios: sin ellos el backend no arranca (y dice cuál falta).
+- **16** agrega la seguridad de las cuentas. Las contraseñas nuevas tienen al menos 10 caracteres; la que carga un
+  administrador es provisoria y la persona elige la suya en el primer ingreso. Quien hoy tiene una contraseña más corta
+  entra igual, pero el sistema le pide cambiarla en ese momento (también al `admin` inicial). Cinco intentos fallidos
+  seguidos bloquean la cuenta 15 minutos; un administrador la puede desbloquear desde Usuarios. La verificación en dos
+  pasos (código en el teléfono) la activa cada uno desde «Mi cuenta» y se puede exigir por rol desde Roles y permisos.
+  El script no cambia ninguna contraseña ni le exige los dos pasos a nadie.
 - **15** crea los recibos: todo cobro sale con un recibo numerado, que es de una familia y puede cubrir varias cuotas y
   pagarse con más de un medio. Lo que una familia paga de más queda como saldo a favor (cuenta «Pagos a cuenta» de tesorería)
   y se aplica solo a sus próximas cuotas. Un recibo no se borra: se anula, con motivo. La base rechaza borrar o cambiar el

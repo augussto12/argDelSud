@@ -511,6 +511,34 @@
   box-shadow: 0 0 0 3px rgba(26,111,168,0.12);
 }
 .login-input--password { padding-right: 3rem; }
+/* El código del segundo paso: números grandes y separados, para leerlos de un vistazo */
+.login-input--codigo {
+  font-size: 1.15rem;
+  font-weight: 700;
+  letter-spacing: 0.25em;
+  font-variant-numeric: tabular-nums;
+}
+.login-input--codigo::placeholder { font-weight: 500; letter-spacing: 0.25em; }
+
+/* ── Enlaces del segundo paso ── */
+.login-links {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.6rem;
+}
+.login-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: #1a6fa8;
+  text-align: center;
+  cursor: pointer;
+}
+.login-link:hover { text-decoration: underline; }
+.login-link--suave { color: #64748b; font-weight: 500; }
 
 /* ── Eye ── */
 .login-eye-btn {

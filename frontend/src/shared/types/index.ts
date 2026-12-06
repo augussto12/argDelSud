@@ -10,6 +10,12 @@ export interface User {
   permisos: Permiso[];
   /** "todo" = ve todo el club · "asignados" = ve solo sus talleres y sus alumnos. */
   alcance: Alcance;
+  /** La contraseña se la puso otra persona (o es más corta que el mínimo): antes de seguir tiene que elegir la suya. */
+  debeCambiarPassword?: boolean;
+  /** Su rol exige la verificación en dos pasos y todavía no la activó. */
+  debeActivar2fa?: boolean;
+  /** Tiene activa la verificación en dos pasos. */
+  dosPasos?: boolean;
 }
 
 export interface Alumno {

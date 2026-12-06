@@ -8,6 +8,8 @@ import { handleError, HttpError } from "../../shared/utils/httpError";
 import { queryBool, queryString } from "../../shared/utils/parseQuery";
 import { config } from "../../shared/config/app.config";
 import { asegurarPerfilDeProfesor, ResultadoPerfil } from "./perfilProfesor";
+import { problemaDePassword } from "../../shared/seguridad/password";
+import { quitarDosPasos } from "../auth/cuenta.service";
 
 const ERRORES = {
     notFound: "Usuario no encontrado.",
@@ -21,7 +23,12 @@ const SELECT_USUARIO = {
     email: true,
     activo: true,
     creado_at: true,
-    rol: { select: { id: true, nombre: true, alcance: true } },
+    // Estado de la cuenta: si tiene que cambiar la contraseña, si usa dos pasos y si está bloqueada
+    debe_cambiar_password: true,
+    totp_activo: true,
+    bloqueado_hasta: true,
+    ultimo_ingreso_at: true,
+    rol: { select: { id: true, nombre: true, alcance: true, exige_2fa: true } },
     // Solo los usuarios que trabajan con sus grupos (rol con alcance "asignados"): su ficha y cuántos talleres activos dictan
     profesor: {
         select: {
@@ -145,10 +152,13 @@ export const createUsuario = async (req: AuthRequest, res: Response): Promise<vo
         await verificarEmailLibre(email);
         await verificarRol(req, rol_id);
 
+        const problema = problemaDePassword(password, { email });
+        if (problema) throw new HttpError(400, problema);
         const hashedPassword = await bcrypt.hash(password, config.bcrypt.saltRounds);
 
         const creado = await prisma.usuario.create({
-            data: { nombre, email, password: hashedPassword, rol_id },
+            // La contraseña la eligió otra persona: es provisoria, y la cambia en su primer ingreso
+            data: { nombre, email, password: hashedPassword, rol_id, debe_cambiar_password: true },
             select: { id: true, rol: { select: { nombre: true, alcance: true } } },
         });
 
@@ -174,9 +184,10 @@ export const createUsuario = async (req: AuthRequest, res: Response): Promise<vo
 export const updateUsuario = async (req: AuthRequest, res: Response): Promise<void> => {
     try {
         const id = parseId(req.params.id);
-        const data: any = { ...req.body };
+        const { desbloquear, reiniciar_2fa, ...resto } = req.body as { desbloquear?: boolean; reiniciar_2fa?: boolean } & Record<string, any>;
+        const data: any = { ...resto };
 
-        const actual = await prisma.usuario.findUnique({ where: { id }, select: { id: true, rol_id: true, activo: true } });
+        const actual = await prisma.usuario.findUnique({ where: { id }, select: { id: true, rol_id: true, activo: true, email: true } });
         if (!actual) throw new HttpError(404, ERRORES.notFound);
         await verificarPuedeAdministrar(req, id);
 
@@ -193,8 +204,21 @@ export const updateUsuario = async (req: AuthRequest, res: Response): Promise<vo
 
         const cambioPassword = Boolean(data.password);
         if (data.password) {
+            const problema = problemaDePassword(data.password, { email: data.email ?? actual.email });
+            if (problema) throw new HttpError(400, problema);
             data.password = await bcrypt.hash(data.password, config.bcrypt.saltRounds);
+            // Blanqueo: la contraseña que pone otra persona es provisoria. Las sesiones abiertas
+            // de ese usuario dejan de valer y arranca sin intentos fallidos.
+            data.debe_cambiar_password = !esUnoMismo;
+            data.password_cambiada_at = new Date();
+            data.intentos_fallidos = 0;
+            data.bloqueado_hasta = null;
         }
+        if (desbloquear) {
+            data.intentos_fallidos = 0;
+            data.bloqueado_hasta = null;
+        }
+        if (reiniciar_2fa) await quitarDosPasos(id);
 
         const actualizado = await prisma.usuario.update({ where: { id }, data, select: { id: true, rol: { select: { nombre: true, alcance: true } } } });
 
@@ -214,6 +238,8 @@ export const updateUsuario = async (req: AuthRequest, res: Response): Promise<vo
             detalle: {
                 nombre: usuario.nombre, email: usuario.email, rol: usuario.rol.nombre,
                 ...(cambioPassword ? { cambio_password: true } : {}),
+                ...(desbloquear ? { desbloqueo: true } : {}),
+                ...(reiniciar_2fa ? { reinicio_dos_pasos: true } : {}),
                 ...(perfilProfesor ? { ficha_profesor: perfilProfesor.origen } : {}),
             },
         });

@@ -9,11 +9,19 @@
 //     terminar los deja como estaban). Correrlo SOLO contra una base de pruebas, nunca contra
 //     la del club.
 //
-// Uso (con el backend levantado y el admin por defecto admin@argdelsud.com / admin123):
+// Contraseña del admin: en una base recién creada es admin123, que el sistema obliga a cambiar por
+// ser corta. La prueba la cambia por la de API_CHECK_ADMIN_PASSWORD (o la que trae por defecto) y
+// las corridas siguientes entran con esa.
+// El backend de pruebas se levanta con LOGIN_INTENTOS_POR_IP=1000: las pruebas fallan el ingreso a
+// propósito más veces que las que el sistema le tolera a una misma dirección.
+//
+// Uso (con el backend levantado y el admin por defecto admin@argdelsud.com):
 //   node scripts/api-check.mjs                          → http://localhost:3000/api
 //   node scripts/api-check.mjs http://localhost:8092/api
 //
 // Sale con código 1 si alguna prueba falla.
+import { createHmac } from 'node:crypto';
+
 const BASE = process.argv[2] || 'http://localhost:3000/api';
 const results = [];
 let token = '';
@@ -35,6 +43,39 @@ function check(name, ok, detail) {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? '  → ' + detail : ''}`);
 }
 
+// Contraseñas: la que carga un administrador es provisoria, y el usuario elige la suya en el primer
+// ingreso. El admin de una base recién creada (admin123) también tiene que cambiarla: queda esta.
+const CLAVE_ADMIN = process.env.API_CHECK_ADMIN_PASSWORD || 'clave-de-pruebas-2026';
+const PROVISORIA = 'provisoria-probe-1';
+const PROVISORIA_PORTAL = 'portal-probe-01';
+const claves = new Map();
+
+/** Entra como lo haría una persona: si la contraseña es provisoria, elige la definitiva y sigue. */
+async function entrar(email, provisoria = PROVISORIA) {
+  const actual = claves.get(email.toLowerCase()) ?? provisoria;
+  let r = await call('POST', '/auth/login', { email, password: actual }, '');
+  if (r.status === 200 && r.json.user?.debeCambiarPassword) {
+    const nueva = `${provisoria}-definitiva`;
+    const c = await call('POST', '/auth/cambiar-password', { actual, nueva }, r.json.token);
+    if (c.status === 200) { claves.set(email.toLowerCase(), nueva); r = { status: 200, json: { ...c.json, cambioObligado: true } }; }
+  }
+  return r;
+}
+
+/** El código de seis dígitos de la app de dos pasos (TOTP, RFC 6238), para un intervalo de 30 segundos. */
+function codigoDeLaApp(secreto, paso) {
+  const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  let bits = 0, valor = 0; const bytes = [];
+  for (const letra of secreto) { valor = (valor << 5) | B32.indexOf(letra); bits += 5; if (bits >= 8) { bytes.push((valor >>> (bits - 8)) & 255); bits -= 8; } }
+  const contador = Buffer.alloc(8); contador.writeBigUInt64BE(BigInt(paso));
+  const h = createHmac('sha1', Buffer.from(bytes)).update(contador).digest();
+  const d = h[h.length - 1] & 15;
+  const n = ((h[d] & 127) << 24) | (h[d + 1] << 16) | (h[d + 2] << 8) | h[d + 3];
+  return String(n % 1e6).padStart(6, '0');
+}
+const pasoActual = () => Math.floor(Date.now() / 30000);
+const esperar = (ms) => new Promise((ok) => setTimeout(ok, ms));
+
 const now = new Date();
 const mes = now.getMonth() + 1;
 const anio = now.getFullYear();
@@ -44,11 +85,22 @@ const uniq = String(Date.now()).slice(-7);
 let r = await call('GET', '/health');
 check('health responde 200', r.status === 200, `status ${r.status}`);
 
-r = await call('POST', '/auth/login', { email: 'admin@argdelsud.com', password: 'admin123' }, '');
-check('login admin', r.status === 200 && !!r.json.token, `status ${r.status}`);
+r = await call('POST', '/auth/login', { email: 'admin@argdelsud.com', password: CLAVE_ADMIN }, '');
+if (r.status === 401) {
+  // Base recién creada: el admin todavía tiene la contraseña inicial, que es más corta que el mínimo
+  r = await call('POST', '/auth/login', { email: 'admin@argdelsud.com', password: 'admin123' }, '');
+  if (r.status === 200) {
+    check('con la contraseña inicial (corta) el sistema obliga a cambiarla', r.json.user?.debeCambiarPassword === true, `debeCambiar=${r.json.user?.debeCambiarPassword}`);
+    const frenado = await call('GET', '/alumnos', undefined, r.json.token);
+    check('y mientras tanto no deja usar nada más (403 con el motivo)', frenado.status === 403 && frenado.json.codigo === 'cambiar_password', `status ${frenado.status}`);
+    r = await call('POST', '/auth/cambiar-password', { actual: 'admin123', nueva: CLAVE_ADMIN }, r.json.token);
+  }
+}
+check('login admin', r.status === 200 && !!r.json.token && r.json.user?.debeCambiarPassword === false, `status ${r.status} ${r.json.message || ''}`);
 token = r.json.token;
+claves.set('admin@argdelsud.com', CLAVE_ADMIN);
 
-r = await call('POST', '/auth/login', { email: 'Admin@ArgDelSud.com', password: 'admin123' }, '');
+r = await call('POST', '/auth/login', { email: 'Admin@ArgDelSud.com', password: CLAVE_ADMIN }, '');
 check('login no distingue mayúsculas en el email', r.status === 200, `status ${r.status}`);
 
 r = await call('GET', '/alumnos', undefined, 'token.invalido.x');
@@ -380,7 +432,7 @@ r = await call('PUT', `/usuarios/${me.id}`, { rol_id: rolProfe.id });
 check('un superadmin no puede quitarse su propio rol', r.status === 400, `status ${r.status}`);
 if (r.status === 200) console.log('   (¡el admin se bajó el rol a profesor!)');
 
-r = await call('POST', '/usuarios', { nombre: 'Profe Probe', email: `PROBE${uniq}@Test.com`, password: 'secreto1', rol_id: rolProfe.id });
+r = await call('POST', '/usuarios', { nombre: 'Profe Probe', email: `PROBE${uniq}@Test.com`, password: PROVISORIA, rol_id: rolProfe.id });
 check('crear usuario profesor', r.status === 201, `status ${r.status}`);
 const usrProfe = r.json.data;
 check('email de usuario se normaliza a minúsculas', usrProfe?.email === `probe${uniq}@test.com`, `email=${usrProfe?.email}`);
@@ -392,9 +444,11 @@ r = await call('PUT', `/usuarios/${usrProfe.id}`, { email: 'admin@argdelsud.com'
 check('email duplicado al editar devuelve 409 (no 500)', r.status === 409, `status ${r.status}`);
 
 // Rol profesor: permisos
-r = await call('POST', '/auth/login', { email: `probe${uniq}@test.com`, password: 'secreto1' }, '');
+r = await call('POST', '/auth/login', { email: `probe${uniq}@test.com`, password: PROVISORIA }, '');
+check('la contraseña que cargó el administrador es provisoria: el primer ingreso obliga a cambiarla', r.status === 200 && r.json.user?.debeCambiarPassword === true, `status ${r.status} debeCambiar=${r.json.user?.debeCambiarPassword}`);
+r = await entrar(`probe${uniq}@test.com`);
 const tkProfe = r.json.token;
-check('login del profesor', r.status === 200);
+check('login del profesor', r.status === 200 && r.json.cambioObligado === true && r.json.user?.debeCambiarPassword === false, `status ${r.status}`);
 r = await call('GET', '/cuotas', undefined, tkProfe);
 check('profesor NO puede ver cuotas/tesorería', r.status === 403, `status ${r.status}`);
 r = await call('GET', '/descuentos', undefined, tkProfe);
@@ -467,11 +521,11 @@ check('Mis cursos es solo para el rol profesor', r.status === 403, `status ${r.s
 const emailFicha = `ficha${uniq}@test.com`;
 r = await call('POST', '/profesores', { nombre: 'Ya', apellido: 'Cargado', dni: '6' + uniq, email: emailFicha });
 const fichaPrevia = r.json.data;
-r = await call('POST', '/usuarios', { nombre: 'Otro Nombre', email: emailFicha, password: 'secreto1', rol_id: rolProfe.id });
+r = await call('POST', '/usuarios', { nombre: 'Otro Nombre', email: emailFicha, password: PROVISORIA, rol_id: rolProfe.id });
 const usrFicha = r.json.data;
 check('un usuario profesor con el email de una ficha existente toma esa ficha', r.status === 201 && usrFicha?.profesor?.id === fichaPrevia?.id && r.json.perfilProfesor?.origen === 'asociada',
   `status ${r.status} profesor=${usrFicha?.profesor?.id} ficha=${fichaPrevia?.id} origen=${r.json.perfilProfesor?.origen}`);
-r = await call('POST', '/usuarios', { nombre: 'Admin Probe', email: `adm${uniq}@test.com`, password: 'secreto1', rol_id: roles.find(x => x.nombre === 'admin').id });
+r = await call('POST', '/usuarios', { nombre: 'Admin Probe', email: `adm${uniq}@test.com`, password: PROVISORIA, rol_id: roles.find(x => x.nombre === 'admin').id });
 check('a un usuario que no es profesor no se le crea ficha', r.status === 201 && !r.json.data.profesor && !r.json.perfilProfesor, `profesor=${JSON.stringify(r.json.data?.profesor)}`);
 if (r.json.data?.id) await call('DELETE', `/usuarios/${r.json.data.id}`);
 if (usrFicha?.id) await call('DELETE', `/usuarios/${usrFicha.id}`);
@@ -492,18 +546,19 @@ check('usuario desactivado pierde acceso con 401', r.status === 401, `status ${r
 // Lo central acá es el aislamiento: un socio ve SOLO a los socios de su familia y nada del sistema interno.
 const emailSocio = `socio${uniq}@test.com`;
 const famA = alumnoA.familia.id;
-r = await call('POST', '/portal-admin/accesos', { nombre: 'Familia Probe', email: emailSocio, password: 'portal1', familia_id: famA });
+r = await call('POST', '/portal-admin/accesos', { nombre: 'Familia Probe', email: emailSocio, password: PROVISORIA_PORTAL, familia_id: famA });
 check('crear acceso al portal para una familia', r.status === 201 && r.json.data.familia?.id === famA && r.json.data.alumnos.length === 1, `status ${r.status} ${r.json.message || ''}`);
 const acceso = r.json.data;
 
-r = await call('POST', '/portal-admin/accesos', { nombre: 'Sin familia', email: `vacio${uniq}@test.com`, password: 'portal1' });
+r = await call('POST', '/portal-admin/accesos', { nombre: 'Sin familia', email: `vacio${uniq}@test.com`, password: PROVISORIA_PORTAL });
 check('un acceso sin familia se rechaza', r.status === 400, `status ${r.status}`);
-r = await call('POST', '/portal-admin/accesos', { nombre: 'Familia inexistente', email: `vacio${uniq}@test.com`, password: 'portal1', familia_id: 999999 });
+r = await call('POST', '/portal-admin/accesos', { nombre: 'Familia inexistente', email: `vacio${uniq}@test.com`, password: PROVISORIA_PORTAL, familia_id: 999999 });
 check('un acceso a una familia que no existe se rechaza (400, no 500)', r.status === 400, `status ${r.status}`);
 
-r = await call('POST', '/auth/login', { email: emailSocio, password: 'portal1' }, '');
+r = await entrar(emailSocio, PROVISORIA_PORTAL);
 const tkSocio = r.json.token;
 check('login del socio', r.status === 200 && r.json.user?.rol === 'socio', `status ${r.status} rol=${r.json.user?.rol}`);
+check('el acceso al portal también arranca con contraseña provisoria', r.json.cambioObligado === true, `cambioObligado=${r.json.cambioObligado}`);
 
 r = await call('GET', '/portal/resumen', undefined, tkSocio);
 check('el socio ve solo a su alumno', r.status === 200 && r.json.data.alumnos.length === 1 && r.json.data.alumnos[0].id === alumnoA.id, `alumnos=${JSON.stringify(r.json.data?.alumnos?.map(a => a.id))}`);
@@ -933,9 +988,9 @@ check('con cuota social por familia, un hermano nuevo no genera otra', h3?.id > 
 await call('PUT', '/cuotas/configuracion', { social_por: 'socio' });
 
 // En el portal la familia ve un solo importe por mes
-r = await call('POST', '/portal-admin/accesos', { nombre: 'Familia Hnos', email: `hnos${uniq}@test.com`, password: 'portal1', familia_id: famH });
+r = await call('POST', '/portal-admin/accesos', { nombre: 'Familia Hnos', email: `hnos${uniq}@test.com`, password: PROVISORIA_PORTAL, familia_id: famH });
 const accesoH = r.json.data;
-const tkH = (await call('POST', '/auth/login', { email: `hnos${uniq}@test.com`, password: 'portal1' }, '')).json.token;
+const tkH = (await entrar(`hnos${uniq}@test.com`, PROVISORIA_PORTAL)).json.token;
 r = await call('GET', `/portal/alumnos/${h1.id}/cuotas`, undefined, tkH);
 check('en el portal la cuota social va sumada a la de la actividad: un solo importe por mes',
   r.status === 200 && r.json.data.length === 1 && Number(r.json.data[0].monto_final) === 47000 && r.json.data[0].estado === 'pagada' && r.json.data[0].pagos.length === 2, `status ${r.status} filas=${r.json.data?.length} monto=${r.json.data?.[0]?.monto_final}`);
@@ -1051,9 +1106,9 @@ check('deudores por familia: cuánto debe, quiénes y a quién llamar',
 // Precios y reglas es un permiso aparte: ni quien genera cuotas ni quien arma los grupos lo tiene por eso
 r = await call('POST', '/roles', { nombre: 'Cobrador probe ' + uniq, alcance: 'todo', permisos: ['cuotas.cobrar', 'cuotas.ajustar', 'descuentos.ver', 'actividades.gestionar'] });
 const rolCob = r.json.data;
-r = await call('POST', '/usuarios', { nombre: 'Cob Probe', email: `cob${uniq}@test.com`, password: 'secreto1', rol_id: rolCob?.id });
+r = await call('POST', '/usuarios', { nombre: 'Cob Probe', email: `cob${uniq}@test.com`, password: PROVISORIA, rol_id: rolCob?.id });
 const usrCob = r.json.data;
-const tkCob = (await call('POST', '/auth/login', { email: `cob${uniq}@test.com`, password: 'secreto1' }, '')).json.token;
+const tkCob = (await entrar(`cob${uniq}@test.com`)).json.token;
 r = await call('GET', '/precios', undefined, tkCob);
 check('quien ve cuotas ve la tabla de precios', r.status === 200, `status ${r.status}`);
 r = await call('POST', '/precios', { concepto: 'social', monto: 1, vigente_desde: mesSig }, tkCob);
@@ -1126,11 +1181,11 @@ check('nombre de rol repetido (sin distinguir mayúsculas) → 409', r.status ==
 r = await call('POST', '/roles', { nombre: 'Rol malo ' + uniq, alcance: 'todo', permisos: ['no.existe'] });
 check('permiso que no existe en el catálogo → 400', r.status === 400, `status ${r.status}`);
 
-r = await call('POST', '/usuarios', { nombre: 'Teso Probe', email: `teso${uniq}@test.com`, password: 'secreto1', rol_id: rolTeso.id });
+r = await call('POST', '/usuarios', { nombre: 'Teso Probe', email: `teso${uniq}@test.com`, password: PROVISORIA, rol_id: rolTeso.id });
 const usrTeso = r.json.data;
 check('crear usuario con un rol propio', r.status === 201, `status ${r.status}`);
 
-r = await call('POST', '/auth/login', { email: `teso${uniq}@test.com`, password: 'secreto1' }, '');
+r = await entrar(`teso${uniq}@test.com`);
 const tkTeso = r.json.token;
 check('el login de ese usuario trae los permisos de su rol', r.status === 200 && r.json.user.permisos.length === 4 && r.json.user.alcance === 'todo', `permisos=${r.json.user?.permisos}`);
 
@@ -1173,15 +1228,15 @@ check('no se da de baja un rol que tiene usuarios activos (400)', r.status === 4
 
 // Sin escalada de permisos
 await call('PUT', `/roles/${rolTeso.id}`, { permisos: ['cuotas.cobrar', 'usuarios.gestionar'] });
-r = await call('POST', '/usuarios', { nombre: 'Escalada Probe', email: `esc${uniq}@test.com`, password: 'secreto1', rol_id: rpSuper.id }, tkTeso);
+r = await call('POST', '/usuarios', { nombre: 'Escalada Probe', email: `esc${uniq}@test.com`, password: PROVISORIA, rol_id: rpSuper.id }, tkTeso);
 check('sin escalada: no se asigna un rol con más permisos que los propios (403)', r.status === 403, `status ${r.status}`);
 r = await call('GET', '/usuarios', undefined, tkTeso);
 const rpIdSuper = (r.json.data || []).find(u => u.email === 'admin@argdelsud.com')?.id;
-r = await call('PUT', `/usuarios/${rpIdSuper}`, { password: 'hackeado1' }, tkTeso);
+r = await call('PUT', `/usuarios/${rpIdSuper}`, { password: 'hackeado-12345' }, tkTeso);
 check('sin escalada: no se le cambia la contraseña a un superadmin (403)', r.status === 403, `status ${r.status}`);
-r = await call('POST', '/auth/login', { email: 'admin@argdelsud.com', password: 'admin123' }, '');
+r = await call('POST', '/auth/login', { email: 'admin@argdelsud.com', password: CLAVE_ADMIN }, '');
 check('la contraseña del superadmin sigue siendo la misma', r.status === 200, `status ${r.status}`);
-r = await call('POST', '/usuarios', { nombre: 'Par Probe', email: `par${uniq}@test.com`, password: 'secreto1', rol_id: rolTeso.id }, tkTeso);
+r = await call('POST', '/usuarios', { nombre: 'Par Probe', email: `par${uniq}@test.com`, password: PROVISORIA, rol_id: rolTeso.id }, tkTeso);
 const usrPar = r.json.data;
 check('sí puede crear un usuario con su mismo rol', r.status === 201, `status ${r.status}`);
 
@@ -1192,16 +1247,16 @@ r = await call('PUT', `/roles/${rolTeso.id}`, { activo: false });
 check('un rol sin usuarios activos se da de baja', r.status === 200 && r.json.data.activo === false, `status ${r.status}`);
 r = await call('GET', '/usuarios/roles');
 check('un rol dado de baja no se ofrece al crear usuarios', r.status === 200 && !r.json.data.some(x => x.id === rolTeso.id), `status ${r.status}`);
-r = await call('POST', '/usuarios', { nombre: 'Tarde Probe', email: `tarde${uniq}@test.com`, password: 'secreto1', rol_id: rolTeso.id });
+r = await call('POST', '/usuarios', { nombre: 'Tarde Probe', email: `tarde${uniq}@test.com`, password: PROVISORIA, rol_id: rolTeso.id });
 check('no se asigna un rol dado de baja (400)', r.status === 400, `status ${r.status}`);
 
 // Rol propio que ve "solo sus grupos"
 r = await call('POST', '/roles', { nombre: 'Ayudante probe ' + uniq, alcance: 'asignados', permisos: ['asistencia.tomar', 'actividades.ver', 'socios.ver'] });
 const rolAyu = r.json.data;
-r = await call('POST', '/usuarios', { nombre: 'Ayu Probe', email: `ayu${uniq}@test.com`, password: 'secreto1', rol_id: rolAyu?.id });
+r = await call('POST', '/usuarios', { nombre: 'Ayu Probe', email: `ayu${uniq}@test.com`, password: PROVISORIA, rol_id: rolAyu?.id });
 const usrAyu = r.json.data;
 check('rol propio con alcance "sus grupos": el usuario recibe su ficha sola', r.status === 201 && !!usrAyu?.profesor?.id, `status ${r.status}`);
-r = await call('POST', '/auth/login', { email: `ayu${uniq}@test.com`, password: 'secreto1' }, '');
+r = await entrar(`ayu${uniq}@test.com`);
 const tkAyu = r.json.token;
 r = await call('GET', '/mis-cursos', undefined, tkAyu);
 check('ese usuario entra a "mis cursos"', r.status === 200, `status ${r.status}`);
@@ -1210,6 +1265,167 @@ check('y no ve alumnos de grupos que no son suyos', r.status === 200 && r.json.d
 if (usrAyu?.id) await call('DELETE', `/usuarios/${usrAyu.id}`);
 if (usrAyu?.profesor?.id) await call('DELETE', `/profesores/${usrAyu.profesor.id}`);
 if (rolAyu?.id) await call('PUT', `/roles/${rolAyu.id}`, { activo: false });
+
+// ─── Seguridad de las cuentas ───
+// Contraseñas, bloqueo por intentos y verificación en dos pasos (database/16_seguridad_cuentas.sql)
+const emailSeg = `seg${uniq}@test.com`;
+const CLAVE_SEG = 'definitiva-seg-01';
+const entrarSeg = (password) => call('POST', '/auth/login', { email: emailSeg, password }, '');
+r = await call('POST', '/roles', { nombre: 'Seguro probe ' + uniq, alcance: 'todo', permisos: ['socios.ver'] });
+const rolSeg = r.json.data;
+check('un rol nuevo no exige los dos pasos', r.status === 201 && rolSeg?.exige_2fa === false, `status ${r.status} exige=${rolSeg?.exige_2fa}`);
+
+r = await call('POST', '/usuarios', { nombre: 'Seg Probe', email: emailSeg, password: 'corta1234', rol_id: rolSeg?.id });
+check('contraseña de menos de 10 caracteres: rechazada (400)', r.status === 400, `status ${r.status}`);
+r = await call('POST', '/usuarios', { nombre: 'Seg Probe', email: emailSeg, password: '1234567890', rol_id: rolSeg?.id });
+check('contraseña de las más usadas: rechazada (400)', r.status === 400, `status ${r.status}`);
+r = await call('POST', '/usuarios', { nombre: 'Seg Probe', email: emailSeg, password: `seg${uniq}-clave`, rol_id: rolSeg?.id });
+check('contraseña que contiene el email: rechazada (400)', r.status === 400, `status ${r.status}`);
+r = await call('POST', '/usuarios', { nombre: 'Seg Probe', email: emailSeg, password: PROVISORIA, rol_id: rolSeg?.id });
+const usrSeg = r.json.data;
+check('usuario nuevo: queda con el cambio de contraseña pendiente', r.status === 201 && usrSeg?.debe_cambiar_password === true, `status ${r.status} debe=${usrSeg?.debe_cambiar_password}`);
+
+r = await entrarSeg(PROVISORIA);
+let tkSeg = r.json.token;
+check('primer ingreso con la contraseña provisoria: entra, pero con el cambio pendiente', r.status === 200 && r.json.user?.debeCambiarPassword === true, `status ${r.status}`);
+r = await call('GET', '/alumnos', undefined, tkSeg);
+check('con el cambio pendiente no se usa el sistema (403 cambiar_password)', r.status === 403 && r.json.codigo === 'cambiar_password', `status ${r.status} codigo=${r.json.codigo}`);
+r = await call('GET', '/auth/me', undefined, tkSeg);
+check('pero sí responde /auth/me, que es lo que usa la pantalla', r.status === 200 && r.json.user?.debeCambiarPassword === true, `status ${r.status}`);
+r = await call('POST', '/auth/cambiar-password', { actual: 'no-es-la-mia-123', nueva: CLAVE_SEG }, tkSeg);
+check('cambiar la contraseña pide la actual: si está mal, no la cambia (400)', r.status === 400 && /actual/.test(r.json.message || ''), `status ${r.status}`);
+r = await call('POST', '/auth/cambiar-password', { actual: PROVISORIA, nueva: PROVISORIA }, tkSeg);
+check('la contraseña nueva no puede ser la misma (400)', r.status === 400, `status ${r.status}`);
+r = await call('POST', '/auth/cambiar-password', { actual: PROVISORIA, nueva: 'cortita' }, tkSeg);
+check('ni una corta (400)', r.status === 400, `status ${r.status}`);
+await esperar(2100);
+r = await call('POST', '/auth/cambiar-password', { actual: PROVISORIA, nueva: CLAVE_SEG }, tkSeg);
+const tkSegViejo = tkSeg;
+tkSeg = r.json.token;
+check('elige su contraseña: recibe una sesión nueva y ya no tiene nada pendiente', r.status === 200 && !!tkSeg && r.json.user?.debeCambiarPassword === false, `status ${r.status}`);
+r = await call('GET', '/alumnos', undefined, tkSeg);
+check('con la sesión nueva ya trabaja', r.status === 200, `status ${r.status}`);
+r = await call('GET', '/alumnos', undefined, tkSegViejo);
+check('la sesión anterior al cambio de contraseña deja de valer (401)', r.status === 401, `status ${r.status}`);
+r = await entrarSeg(PROVISORIA);
+check('la contraseña provisoria ya no sirve', r.status === 401, `status ${r.status}`);
+r = await entrarSeg(CLAVE_SEG);
+check('entra con la contraseña que eligió', r.status === 200 && r.json.user?.debeCambiarPassword === false, `status ${r.status}`);
+
+// Bloqueo: cinco intentos fallidos seguidos bloquean la cuenta
+const estados = [];
+for (let i = 0; i < 5; i++) estados.push((await entrarSeg('no-es-esta-clave')).status);
+check('cuatro intentos fallidos dan 401 y el quinto bloquea la cuenta (429)', estados.join(',') === '401,401,401,401,429', `estados ${estados.join(',')}`);
+r = await entrarSeg(CLAVE_SEG);
+check('con la cuenta bloqueada no entra ni la contraseña correcta', r.status === 429 && r.json.codigo === 'cuenta_bloqueada' && /minuto/.test(r.json.message || ''), `status ${r.status} ${r.json.message}`);
+r = await call('GET', '/usuarios');
+check('el administrador ve la cuenta bloqueada', !!(r.json.data || []).find(u => u.id === usrSeg?.id)?.bloqueado_hasta, 'sin bloqueado_hasta');
+r = await call('GET', '/auditoria?accion=cuenta_bloqueada&limit=20');
+check('el bloqueo queda en la auditoría', (r.json.data || []).some(l => l.entidad_id === usrSeg?.id), `n=${r.json.data?.length}`);
+r = await call('GET', '/auditoria?accion=login_fallido&limit=50');
+check('y también cada intento fallido', (r.json.data || []).filter(l => l.entidad_id === usrSeg?.id).length >= 5, `n=${(r.json.data || []).filter(l => l.entidad_id === usrSeg?.id).length}`);
+r = await call('PUT', `/usuarios/${usrSeg?.id}`, { desbloquear: true });
+check('el administrador la desbloquea', r.status === 200 && !r.json.data?.bloqueado_hasta, `status ${r.status}`);
+r = await entrarSeg(CLAVE_SEG);
+tkSeg = r.json.token;
+check('desbloqueada, vuelve a entrar', r.status === 200 && !!tkSeg, `status ${r.status}`);
+
+// Verificación en dos pasos
+const distinto = (codigo) => String((Number(codigo) + 1) % 1e6).padStart(6, '0');
+r = await call('POST', '/auth/2fa/iniciar', {}, tkSeg);
+let secretoSeg = r.json.data?.secreto;
+check('dos pasos: al empezar entrega la clave para la app', r.status === 200 && /^[A-Z2-7]{16,}$/.test(secretoSeg || '') && (r.json.data?.url || '').startsWith('otpauth://totp/'), `status ${r.status}`);
+r = await call('GET', '/auth/cuenta', undefined, tkSeg);
+check('todavía no quedan activos: falta confirmar el primer código', r.status === 200 && r.json.data?.dosPasos === false, `status ${r.status} dosPasos=${r.json.data?.dosPasos}`);
+let pasoSeg = pasoActual();
+r = await call('POST', '/auth/2fa/activar', { codigo: distinto(codigoDeLaApp(secretoSeg, pasoSeg)) }, tkSeg);
+check('con un código equivocado no se activan (400)', r.status === 400, `status ${r.status}`);
+r = await call('POST', '/auth/2fa/activar', { codigo: codigoDeLaApp(secretoSeg, pasoSeg) }, tkSeg);
+let codigosSeg = r.json.data?.codigos || [];
+check('con el código de la app se activan y entrega 8 códigos de recuperación', r.status === 200 && codigosSeg.length === 8 && new Set(codigosSeg).size === 8 && r.json.user?.dosPasos === true, `status ${r.status} n=${codigosSeg.length}`);
+
+r = await entrarSeg(CLAVE_SEG);
+let desafio = r.json.desafio;
+check('con dos pasos, la contraseña sola no abre la sesión: pide el código', r.status === 200 && r.json.requiere2fa === true && !!desafio && !r.json.token, `status ${r.status}`);
+r = await call('GET', '/alumnos', undefined, desafio);
+check('lo que se entrega entre un paso y otro no sirve como sesión (401)', r.status === 401, `status ${r.status}`);
+r = await call('POST', '/auth/2fa/verificar', { desafio: 'x'.repeat(40), codigo: codigoDeLaApp(secretoSeg, pasoSeg + 1) }, '');
+check('segundo paso sin haber puesto la contraseña: rechazado (401)', r.status === 401, `status ${r.status}`);
+r = await call('POST', '/auth/2fa/verificar', { desafio, codigo: distinto(codigoDeLaApp(secretoSeg, pasoSeg + 1)) }, '');
+check('código equivocado: no entra (401)', r.status === 401, `status ${r.status}`);
+r = await call('POST', '/auth/2fa/verificar', { desafio, codigo: codigoDeLaApp(secretoSeg, pasoSeg) }, '');
+check('un código que ya se usó no sirve otra vez (401)', r.status === 401, `status ${r.status}`);
+r = await call('POST', '/auth/2fa/verificar', { desafio, codigo: codigoDeLaApp(secretoSeg, pasoSeg + 1) }, '');
+check('con el código siguiente de la app entra', r.status === 200 && !!r.json.token && r.json.user?.dosPasos === true, `status ${r.status} ${r.json.message || ''}`);
+tkSeg = r.json.token || tkSeg;
+
+desafio = (await entrarSeg(CLAVE_SEG)).json.desafio;
+r = await call('POST', '/auth/2fa/verificar', { desafio, codigo: codigosSeg[0] }, '');
+check('sin el teléfono se entra con un código de recuperación, y avisa cuántos quedan', r.status === 200 && r.json.codigosRestantes === 7, `status ${r.status} restantes=${r.json.codigosRestantes}`);
+desafio = (await entrarSeg(CLAVE_SEG)).json.desafio;
+r = await call('POST', '/auth/2fa/verificar', { desafio, codigo: codigosSeg[0] }, '');
+check('cada código de recuperación sirve una sola vez (401)', r.status === 401, `status ${r.status}`);
+r = await call('POST', '/auth/2fa/verificar', { desafio, codigo: codigosSeg[1].replace(/-/g, '').toLowerCase() }, '');
+check('se acepta escrito sin guiones y en minúsculas', r.status === 200 && r.json.codigosRestantes === 6, `status ${r.status} restantes=${r.json.codigosRestantes}`);
+tkSeg = r.json.token || tkSeg;
+r = await call('POST', '/auth/2fa/codigos', { password: CLAVE_SEG }, tkSeg);
+const codigosNuevos = r.json.data?.codigos || [];
+check('se pueden pedir códigos de recuperación nuevos', r.status === 200 && codigosNuevos.length === 8, `status ${r.status}`);
+desafio = (await entrarSeg(CLAVE_SEG)).json.desafio;
+r = await call('POST', '/auth/2fa/verificar', { desafio, codigo: codigosSeg[2] }, '');
+check('y los anteriores dejan de valer (401)', r.status === 401, `status ${r.status}`);
+r = await call('POST', '/auth/2fa/verificar', { desafio, codigo: codigosNuevos[0] }, '');
+check('los nuevos sí', r.status === 200, `status ${r.status}`);
+tkSeg = r.json.token || tkSeg;
+r = await call('POST', '/auth/2fa/desactivar', { password: 'no-es-esta-clave' }, tkSeg);
+check('desactivar los dos pasos pide la contraseña (400 si está mal)', r.status === 400, `status ${r.status}`);
+r = await call('POST', '/auth/2fa/desactivar', { password: CLAVE_SEG }, tkSeg);
+check('con la contraseña se desactivan', r.status === 200 && r.json.user?.dosPasos === false, `status ${r.status}`);
+r = await entrarSeg(CLAVE_SEG);
+tkSeg = r.json.token;
+check('y vuelve a entrar solo con la contraseña', r.status === 200 && !!tkSeg && !r.json.requiere2fa, `status ${r.status}`);
+
+// Un rol puede exigir los dos pasos
+r = await call('PUT', `/roles/${rolSeg?.id}`, { exige_2fa: true });
+check('a un rol se le puede exigir la verificación en dos pasos', r.status === 200 && r.json.data?.exige_2fa === true, `status ${r.status}`);
+r = await call('GET', '/alumnos', undefined, tkSeg);
+check('quien tiene ese rol y no los activó no usa el sistema (403 activar_2fa)', r.status === 403 && r.json.codigo === 'activar_2fa', `status ${r.status} codigo=${r.json.codigo}`);
+r = await call('GET', '/auth/me', undefined, tkSeg);
+check('y la pantalla lo sabe por /auth/me', r.status === 200 && r.json.user?.debeActivar2fa === true, `status ${r.status}`);
+secretoSeg = (await call('POST', '/auth/2fa/iniciar', {}, tkSeg)).json.data?.secreto;
+r = await call('POST', '/auth/2fa/activar', { codigo: codigoDeLaApp(secretoSeg, pasoActual()) }, tkSeg);
+check('los activa y deja de tener pendientes', r.status === 200 && r.json.user?.debeActivar2fa === false, `status ${r.status}`);
+r = await call('GET', '/alumnos', undefined, tkSeg);
+check('y ya puede trabajar', r.status === 200, `status ${r.status}`);
+r = await call('POST', '/auth/2fa/desactivar', { password: CLAVE_SEG }, tkSeg);
+check('si el rol los exige, no se pueden desactivar (400)', r.status === 400, `status ${r.status}`);
+r = await call('PUT', `/usuarios/${usrSeg?.id}`, { reiniciar_2fa: true });
+check('si pierde el teléfono, el administrador se los reinicia', r.status === 200 && r.json.data?.totp_activo === false, `status ${r.status} totp=${r.json.data?.totp_activo}`);
+r = await call('GET', '/alumnos', undefined, tkSeg);
+check('y tiene que activarlos de nuevo (403 activar_2fa)', r.status === 403 && r.json.codigo === 'activar_2fa', `status ${r.status}`);
+r = await call('PUT', `/roles/${rolSeg?.id}`, { exige_2fa: false });
+r = await call('GET', '/alumnos', undefined, tkSeg);
+check('si el rol deja de exigirlos, sigue trabajando', r.status === 200, `status ${r.status}`);
+
+// El administrador le pone una contraseña nueva: las sesiones abiertas se cierran y tiene que cambiarla
+await esperar(2100);
+r = await call('PUT', `/usuarios/${usrSeg?.id}`, { password: 'reinicio-admin-01' });
+check('el administrador le pone una contraseña provisoria', r.status === 200 && r.json.data?.debe_cambiar_password === true, `status ${r.status}`);
+r = await call('GET', '/alumnos', undefined, tkSeg);
+check('la sesión que tenía abierta se cierra (401)', r.status === 401, `status ${r.status}`);
+r = await entrarSeg(CLAVE_SEG);
+check('la contraseña anterior ya no sirve (401)', r.status === 401, `status ${r.status}`);
+r = await entrarSeg('reinicio-admin-01');
+check('entra con la provisoria y tiene que elegir otra', r.status === 200 && r.json.user?.debeCambiarPassword === true, `status ${r.status}`);
+
+// Los roles del sistema no se editan, salvo para exigirles los dos pasos
+r = await call('PUT', `/roles/${rolSuper?.id}`, { exige_2fa: true, descripcion: 'cambiada' });
+check('un rol del sistema no se edita (400)', r.status === 400, `status ${r.status}`);
+r = await call('PUT', `/roles/${rolSuper?.id}`, { exige_2fa: false });
+check('pero sí se decide si exige los dos pasos', r.status === 200 && r.json.data?.exige_2fa === false, `status ${r.status}`);
+
+if (usrSeg?.id) await call('DELETE', `/usuarios/${usrSeg.id}`);
+if (rolSeg?.id) await call('PUT', `/roles/${rolSeg.id}`, { activo: false });
 
 // ─── Limpieza ───
 // Se restauran las opciones y los precios que la prueba cambió (los precios se anulan: no se borran)

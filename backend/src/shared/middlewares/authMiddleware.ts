@@ -60,6 +60,10 @@ export function accesoDeRol(rol: RolConAcceso): { permisos: ReadonlySet<Permiso>
  *  - 401 → no hay sesión válida (sin token, token vencido/inválido, usuario desactivado).
  *          El frontend cierra sesión y manda al login.
  *  - 403 → hay sesión pero no alcanza el permiso (ver requierePermiso).
+ *  - 403 con `codigo` → la cuenta tiene algo pendiente antes de poder usar el sistema:
+ *          "cambiar_password" (la contraseña la puso otra persona o es corta) o
+ *          "activar_2fa" (su rol exige la verificación en dos pasos). Mientras tanto solo
+ *          responden las rutas de /api/auth, que son las que permiten resolverlo.
  */
 export const authenticateToken = async (req: AuthRequest, res: Response, next: NextFunction): Promise<void> => {
     const authHeader = req.headers["authorization"];
@@ -70,11 +74,17 @@ export const authenticateToken = async (req: AuthRequest, res: Response, next: N
         return;
     }
 
-    let decoded: { id: number };
+    let decoded: { id: number; iat?: number; proposito?: string };
     try {
-        decoded = jwt.verify(token, config.jwt.secret, { algorithms: [config.jwt.algorithm] }) as { id: number };
+        decoded = jwt.verify(token, config.jwt.secret, { algorithms: [config.jwt.algorithm] }) as { id: number; iat?: number; proposito?: string };
     } catch {
         res.status(401).json({ ok: false, message: "Tu sesión venció. Volvé a iniciar sesión." });
+        return;
+    }
+
+    // El "desafío" del segundo paso del ingreso no es una sesión: no abre ninguna ruta
+    if (decoded.proposito) {
+        res.status(401).json({ ok: false, message: "Acceso denegado. Token requerido." });
         return;
     }
 
@@ -84,11 +94,36 @@ export const authenticateToken = async (req: AuthRequest, res: Response, next: N
         // cuando venza el token.
         const usuario = await prisma.usuario.findUnique({
             where: { id: decoded.id },
-            select: { id: true, email: true, activo: true, profesor_id: true, rol: { select: SELECT_ACCESO_ROL } },
+            select: {
+                id: true, email: true, activo: true, profesor_id: true,
+                debe_cambiar_password: true, password_cambiada_at: true, totp_activo: true,
+                rol: { select: { ...SELECT_ACCESO_ROL, exige_2fa: true } },
+            },
         });
 
         if (!usuario || !usuario.activo) {
             res.status(401).json({ ok: false, message: "Usuario desactivado." });
+            return;
+        }
+
+        // Al cambiar la contraseña (o cuando un administrador la blanquea), las sesiones abiertas
+        // antes dejan de valer. El segundo de margen es porque el token guarda la hora sin milisegundos.
+        if (usuario.password_cambiada_at && decoded.iat !== undefined && decoded.iat * 1000 < usuario.password_cambiada_at.getTime() - 1000) {
+            res.status(401).json({ ok: false, message: "Tu sesión venció porque se cambió la contraseña. Volvé a iniciar sesión." });
+            return;
+        }
+
+        // Con algo pendiente solo se llega a /api/auth: ahí se cambia la contraseña y se activan los dos pasos
+        const pendiente = usuario.debe_cambiar_password ? "cambiar_password"
+            : usuario.rol.exige_2fa && !usuario.totp_activo ? "activar_2fa" : null;
+        if (pendiente && !req.originalUrl.startsWith("/api/auth/")) {
+            res.status(403).json({
+                ok: false,
+                codigo: pendiente,
+                message: pendiente === "cambiar_password"
+                    ? "Antes de seguir tenés que elegir una contraseña nueva."
+                    : "Tu rol exige la verificación en dos pasos: activala para seguir.",
+            });
             return;
         }
 

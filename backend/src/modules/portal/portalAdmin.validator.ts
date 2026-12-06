@@ -1,7 +1,9 @@
 import { z } from "zod";
+import { passwordNueva } from "../../shared/seguridad/password";
 import { emailRequerido, textoRequerido } from "../../shared/utils/zodHelpers";
 
-const password = z.string().min(6, "La contraseña debe tener al menos 6 caracteres").max(100);
+// La contraseña que carga la administración es provisoria: la familia la cambia en su primer ingreso
+const password = passwordNueva;
 
 // El acceso es por familia: quien entra ve a todos los socios de esa familia
 const familiaId = z.number({ message: "Elegí la familia" }).int().positive("Elegí la familia");

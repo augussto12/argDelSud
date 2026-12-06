@@ -2,7 +2,7 @@ import { Shield, Plus, Pencil, UserX, RotateCcw, Search } from 'lucide-react';
 import Spinner from '../../shared/components/Spinner';
 import TableLoader from '../../shared/components/TableLoader';
 import TablePagination from '../../shared/components/TablePagination';
-import { useUsuarios, type Usuario } from './hooks/useUsuarios';
+import { useUsuarios, estaBloqueada, type Usuario } from './hooks/useUsuarios';
 import UsuarioFormModal from './components/UsuarioFormModal';
 import { useAuthStore, usePuede } from '../../shared/hooks/useAuthStore';
 import { fmtFechaDeTimestamp, capitalizar } from '../../shared/utils/format';
@@ -25,6 +25,19 @@ const cursosDe = (usr: Usuario) => {
   if (usr.rol.alcance !== 'asignados' || !usr.profesor) return '';
   const n = usr.profesor._count.talleres;
   return n === 0 ? 'Sin cursos' : n === 1 ? '1 curso' : `${n} cursos`;
+};
+
+/** Lo que conviene saber de la cuenta de un vistazo: bloqueada, contraseña provisoria, dos pasos. */
+const avisosDeCuenta = (usr: Usuario) => {
+  const CHIP = 'inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold';
+  return (
+    <>
+      {estaBloqueada(usr) && <span className={`${CHIP} bg-danger-100 text-danger-700`} title="Demasiados intentos fallidos. Se desbloquea sola en unos minutos, o desde Editar.">Bloqueada</span>}
+      {usr.activo && usr.debe_cambiar_password && <span className={`${CHIP} bg-warning-100 text-warning-700`} title="Al entrar tiene que elegir su propia contraseña">Contraseña provisoria</span>}
+      {usr.totp_activo && <span className={`${CHIP} bg-success-100 text-success-700`} title="Usa la verificación en dos pasos">Dos pasos</span>}
+      {usr.activo && !usr.totp_activo && usr.rol.exige_2fa && <span className={`${CHIP} bg-warning-100 text-warning-700`} title="Su rol exige los dos pasos: se le va a pedir al entrar">Falta activar dos pasos</span>}
+    </>
+  );
 };
 
 export default function UsuariosPage() {
@@ -97,6 +110,7 @@ export default function UsuariosPage() {
                 </span>
                 {cursosDe(usr) && <span className="text-xs text-muted">{cursosDe(usr)}</span>}
               </div>
+              <div className="flex flex-wrap items-center gap-1.5 empty:hidden">{avisosDeCuenta(usr)}</div>
             </div>
           ))
         )}
@@ -141,6 +155,7 @@ export default function UsuariosPage() {
                       }`}>
                         {usr.activo ? 'Activo' : 'Inactivo'}
                       </span>
+                      <div className="flex flex-wrap items-center justify-center gap-1 mt-1.5 empty:hidden">{avisosDeCuenta(usr)}</div>
                     </td>
                     <td className="px-4 py-3 text-center text-sm text-muted">{fmtFechaDeTimestamp(usr.creado_at)}</td>
                     <td className="px-4 py-3 text-right">
@@ -195,6 +210,8 @@ export default function UsuariosPage() {
           loading={u.loading}
           onClose={() => u.setShowModal(false)}
           onSubmit={u.handleSubmit}
+          onDesbloquear={u.handleDesbloquear}
+          onQuitarDosPasos={u.handleQuitarDosPasos}
         />
       )}
     </div>

@@ -9,6 +9,7 @@ export const crearRolSchema = z.object({
     descripcion: textoOpcional(300),
     alcance,
     permisos,
+    exige_2fa: z.boolean().optional(),
 });
 
 export const editarRolSchema = z.object({
@@ -17,4 +18,6 @@ export const editarRolSchema = z.object({
     alcance: alcance.optional(),
     permisos: permisos.optional(),
     activo: z.boolean().optional(),
+    // Quien tiene este rol debe usar la verificación en dos pasos
+    exige_2fa: z.boolean().optional(),
 });

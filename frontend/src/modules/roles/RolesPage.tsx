@@ -27,10 +27,12 @@ interface Rol {
   activo: boolean;
   permisos: string[];
   usuarios: number;
+  /** Quien tiene este rol tiene que usar la verificación en dos pasos */
+  exige_2fa: boolean;
 }
 
-interface Form { nombre: string; descripcion: string; alcance: 'todo' | 'asignados'; permisos: string[] }
-const FORM_VACIO: Form = { nombre: '', descripcion: '', alcance: 'todo', permisos: [] };
+interface Form { nombre: string; descripcion: string; alcance: 'todo' | 'asignados'; permisos: string[]; exige_2fa: boolean }
+const FORM_VACIO: Form = { nombre: '', descripcion: '', alcance: 'todo', permisos: [], exige_2fa: false };
 
 const LABEL = 'block text-xs font-bold text-muted uppercase tracking-wider mb-1.5';
 const INPUT = 'w-full py-2.5 px-3 rounded-lg border bg-input border-input text-body text-sm font-medium disabled:opacity-60';
@@ -87,13 +89,13 @@ export default function RolesPage() {
 
   const abrir = (r: Rol) => {
     setSeleccion(r.id);
-    setForm({ nombre: r.nombre, descripcion: r.descripcion ?? '', alcance: r.alcance, permisos: r.permisos });
+    setForm({ nombre: r.nombre, descripcion: r.descripcion ?? '', alcance: r.alcance, permisos: r.permisos, exige_2fa: r.exige_2fa });
   };
 
   const abrirNuevo = (base?: Rol) => {
     setSeleccion('nuevo');
     setForm(base
-      ? { nombre: `${capitalizar(base.nombre)} (copia)`, descripcion: base.descripcion ?? '', alcance: base.alcance, permisos: base.permisos }
+      ? { nombre: `${capitalizar(base.nombre)} (copia)`, descripcion: base.descripcion ?? '', alcance: base.alcance, permisos: base.permisos, exige_2fa: base.exige_2fa }
       : FORM_VACIO);
   };
 
@@ -139,6 +141,7 @@ export default function RolesPage() {
         ...(esDeBase ? {} : { nombre: form.nombre.trim(), alcance: form.alcance }),
         descripcion: form.descripcion.trim(),
         permisos: form.permisos,
+        exige_2fa: form.exige_2fa,
       };
       const { data } = esNuevo
         ? await api.post('/roles', { ...cuerpo, nombre: form.nombre.trim(), alcance: form.alcance })
@@ -152,6 +155,30 @@ export default function RolesPage() {
       useToastStore.getState().error('No se pudo guardar', getErrorMessage(err));
     } finally {
       setGuardando(false);
+    }
+  };
+
+  /**
+   * De un rol del sistema lo único que se decide es si exige los dos pasos, y se guarda en el
+   * momento (el resto del formulario está bloqueado y no tiene botón de guardar).
+   */
+  const exigirDosPasosAlSistema = async (r: Rol, exige: boolean) => {
+    if (exige) {
+      const ok = await showConfirm({
+        title: 'Exigir verificación en dos pasos',
+        message: `${r.usuarios === 1 ? 'El usuario' : `Los ${r.usuarios} usuarios`} con el rol "${capitalizar(r.nombre)}" ${r.usuarios === 1 ? 'va' : 'van'} a tener que activarla con su teléfono antes de seguir usando el sistema${yo?.rol === r.nombre ? ', vos también' : ''}.`,
+        confirmText: 'Exigirla',
+      });
+      if (!ok) return;
+    }
+    try {
+      await api.put(`/roles/${r.id}`, { exige_2fa: exige });
+      useToastStore.getState().success(exige ? 'Ahora el rol exige los dos pasos' : 'El rol ya no exige los dos pasos');
+      setForm((f) => ({ ...f, exige_2fa: exige }));
+      await cargar();
+      if (yo?.rol === r.nombre) useAuthStore.getState().checkAuth();
+    } catch (err) {
+      useToastStore.getState().error('No se pudo guardar', getErrorMessage(err));
     }
   };
 
@@ -211,7 +238,7 @@ export default function RolesPage() {
                 {!r.activo && <span className="chip px-2 py-0.5 rounded-full text-[10px] font-semibold shrink-0">Baja</span>}
                 <span className="ml-auto inline-flex items-center gap-1 text-xs text-muted shrink-0"><Users size={12} /> {r.usuarios}</span>
               </div>
-              <p className="text-xs text-muted mt-0.5">{TIPO_LABEL[r.tipo]} · {r.alcance === 'asignados' ? 've solo sus grupos' : 've todo el club'}</p>
+              <p className="text-xs text-muted mt-0.5">{TIPO_LABEL[r.tipo]} · {r.alcance === 'asignados' ? 've solo sus grupos' : 've todo el club'}{r.exige_2fa ? ' · exige dos pasos' : ''}</p>
             </button>
           ))}
         </div>
@@ -271,6 +298,23 @@ export default function RolesPage() {
                 ))}
               </div>
             </div>
+
+            {/* Las familias (rol "socio") no entran acá: a ellas no se les exige */}
+            {rol?.nombre !== 'socio' && (
+              <div className="mb-5">
+                <label className={LABEL}>Seguridad del ingreso</label>
+                <label className="flex items-start gap-2.5 rounded-lg border border-card p-3 cursor-pointer hover-surface">
+                  <input type="checkbox" className="mt-0.5 w-4 h-4 accent-accent-500 shrink-0" checked={form.exige_2fa}
+                    onChange={(e) => (soloLectura && rol ? exigirDosPasosAlSistema(rol, e.target.checked) : setForm({ ...form, exige_2fa: e.target.checked }))} />
+                  <span className="min-w-0">
+                    <span className="block text-sm font-semibold text-heading">Exigir verificación en dos pasos</span>
+                    <span className="block text-xs text-muted mt-0.5">
+                      Quien tenga este rol tiene que activar el código en su teléfono para poder usar el sistema. Conviene para los roles que manejan plata o usuarios.
+                    </span>
+                  </span>
+                </label>
+              </div>
+            )}
 
             <label className={LABEL}>Qué puede hacer</label>
             <div className="border border-card rounded-lg">

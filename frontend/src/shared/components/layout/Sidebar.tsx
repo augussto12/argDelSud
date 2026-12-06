@@ -1,7 +1,7 @@
 import { NavLink, useLocation } from 'react-router-dom';
 import { useUIStore } from '../../hooks/useUIStore';
 import { useAuthStore } from '../../hooks/useAuthStore';
-import { LogOut, ChevronLeft, X } from 'lucide-react';
+import { LogOut, ChevronLeft, X, UserCog } from 'lucide-react';
 import escudo from '../../../assets/argdelsur.png';
 import type { User } from '../../types';
 import { seccionesDe, type Seccion } from '../../navegacion';
@@ -47,7 +47,7 @@ export default function Sidebar() {
           </button>
         </div>
         <NavList items={navItems} onNavClick={closeMobileSidebar} expanded location={location} />
-        <UserSection expanded user={user} logout={logout} />
+        <UserSection expanded user={user} logout={logout} onNavClick={closeMobileSidebar} />
       </aside>
 
       {/* ── Desktop sidebar (only on lg+) ── */}
@@ -116,19 +116,27 @@ function NavList({ items, expanded, location, onNavClick }: { items: Seccion[]; 
 }
 
 /* ─── Shared User Section ─── */
-function UserSection({ expanded, user, logout }: { expanded: boolean; user: User | null; logout: () => void }) {
+function UserSection({ expanded, user, logout, onNavClick }: { expanded: boolean; user: User | null; logout: () => void; onNavClick?: () => void }) {
   return (
     <div className="p-3 border-t border-white/[0.08] shrink-0">
-      {expanded && user && (
-        <div className="flex items-center gap-3 px-3 mb-3">
-          <div className="w-8 h-8 rounded-full bg-gradient-to-br from-accent-400 to-warning-400 flex items-center justify-center text-[11px] font-bold text-white shrink-0">
-            {user.nombre?.charAt(0).toUpperCase() || 'A'}
-          </div>
-          <div className="overflow-hidden">
-            <p className="text-white text-sm font-medium truncate">{user.nombre}</p>
-            <p className="text-white/30 text-xs truncate capitalize">{user.rol}</p>
-          </div>
-        </div>
+      {/* El usuario lleva a "Mi cuenta": contraseña y verificación en dos pasos */}
+      {user && (
+        <NavLink to="/mi-cuenta" onClick={onNavClick} title="Mi cuenta" aria-label="Mi cuenta"
+          className={({ isActive }) => `flex items-center gap-3 rounded-xl mb-2 transition-colors ${expanded ? 'px-3 py-2' : 'justify-center py-2'} ${isActive ? 'bg-white/10' : 'hover:bg-white/5'}`}>
+          {expanded ? (
+            <>
+              <div className="w-8 h-8 rounded-full bg-gradient-to-br from-accent-400 to-warning-400 flex items-center justify-center text-[11px] font-bold text-white shrink-0">
+                {user.nombre?.charAt(0).toUpperCase() || 'A'}
+              </div>
+              <div className="overflow-hidden flex-1">
+                <p className="text-white text-sm font-medium truncate">{user.nombre}</p>
+                <p className="text-white/30 text-xs truncate">Mi cuenta</p>
+              </div>
+            </>
+          ) : (
+            <UserCog size={16} className="text-white/50" />
+          )}
+        </NavLink>
       )}
       <button onClick={logout} title={expanded ? undefined : 'Cerrar sesión'} aria-label="Cerrar sesión"
         className={`w-full flex items-center gap-2 rounded-xl py-2 text-danger-400/70 hover:text-danger-400 hover:bg-danger-500/10 transition-colors cursor-pointer text-sm ${expanded ? 'px-3' : 'justify-center'}`}>

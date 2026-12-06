@@ -175,7 +175,7 @@ function AccesoForm({ acceso, onClose, onSaved }: { acceso: Acceso | null; onClo
     if (nombre.trim().length < 2) errs.nombre = 'Ingresá un nombre';
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) errs.email = 'Ingresá un email válido';
     if (!acceso && !password) errs.password = 'La contraseña es obligatoria';
-    else if (password && password.length < 6) errs.password = 'Mínimo 6 caracteres';
+    else if (password && password.length < 10) errs.password = 'Mínimo 10 caracteres';
     if (!familia) errs.familia_id = 'Elegí la familia';
     setErrores(errs);
     if (Object.keys(errs).length > 0) return;
@@ -243,13 +243,14 @@ function AccesoForm({ acceso, onClose, onSaved }: { acceso: Acceso | null; onClo
             </label>
             <div className="relative">
               <input id="acceso-password" type={verPassword ? 'text' : 'password'} value={password} maxLength={100} onChange={e => setPassword(e.target.value)}
-                placeholder={acceso ? '••••••' : 'Mínimo 6 caracteres'} className={`${inputClass(errores.password)} pr-10`} autoComplete="new-password" />
+                placeholder={acceso ? '••••••••••' : 'Mínimo 10 caracteres'} className={`${inputClass(errores.password)} pr-10`} autoComplete="new-password" />
               <button type="button" onClick={() => setVerPassword(!verPassword)} aria-label={verPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
                 className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted cursor-pointer">
                 {verPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               </button>
             </div>
             {err('password')}
+            <p className="mt-1 text-xs text-muted">Es provisoria: la primera vez que entre, la familia elige la suya.</p>
           </div>
         </div>
         <div className="flex gap-3 mt-8">

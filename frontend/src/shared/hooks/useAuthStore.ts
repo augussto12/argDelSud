@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import type { User } from '../types';
-import api, { setOnSesionExpirada } from '../api/client';
+import api, { setOnSesionExpirada, setOnCuentaPendiente } from '../api/client';
+import { useToastStore } from './useToastStore';
 import { getErrorMessage } from '../utils/apiError';
 import { tienePermiso } from '../navegacion';
 import type { Permiso } from '../permisos';
@@ -21,7 +22,18 @@ interface AuthState {
   error: string | null;
   /** Aviso para mostrar en el login (ej: "tu sesión venció"). */
   aviso: string | null;
+  /**
+   * Con verificación en dos pasos, la contraseña sola no abre la sesión: el servidor entrega
+   * este "desafío", que se manda de vuelta junto con el código de la app. Vence a los 5 minutos.
+   */
+  desafio: string | null;
   login: (email: string, password: string) => Promise<void>;
+  /** Segundo paso del ingreso: el código de la app o uno de recuperación. */
+  verificarCodigo: (codigo: string) => Promise<void>;
+  /** Vuelve del segundo paso a la pantalla de email y contraseña. */
+  cancelarDosPasos: () => void;
+  /** Actualiza los datos del usuario; al cambiar la contraseña llega además una sesión nueva. */
+  actualizarSesion: (user: User, token?: string) => void;
   logout: () => void;
   checkAuth: () => Promise<void>;
 }
@@ -35,12 +47,18 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   isLoading: false,
   error: null,
   aviso: null,
+  desafio: null,
 
   login: async (email, password) => {
     set({ isLoading: true, error: null, aviso: null });
 
     try {
       const res = await api.post('/auth/login', { email: email.trim(), password });
+      if (res.data.requiere2fa) {
+        // Falta el código de la app: todavía no hay sesión
+        set({ desafio: res.data.desafio, isLoading: false });
+        return;
+      }
       const { token, user } = res.data;
       localStorage.setItem('token', token);
       set({ user, token, estado: 'lista', isLoading: false });
@@ -49,9 +67,41 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
   },
 
+  verificarCodigo: async (codigo) => {
+    set({ isLoading: true, error: null, aviso: null });
+
+    try {
+      const res = await api.post('/auth/2fa/verificar', { desafio: get().desafio, codigo: codigo.trim() });
+      const { token, user, codigosRestantes } = res.data;
+      localStorage.setItem('token', token);
+      set({ user, token, estado: 'lista', isLoading: false, desafio: null });
+      if (typeof codigosRestantes === 'number') {
+        useToastStore.getState().addToast({
+          type: 'warning', duration: 12000,
+          title: 'Entraste con un código de recuperación',
+          message: codigosRestantes === 0
+            ? 'Era el último. Generá códigos nuevos desde "Mi cuenta".'
+            : `Ese código ya no sirve. Te ${codigosRestantes === 1 ? 'queda 1' : `quedan ${codigosRestantes}`}: podés generar nuevos desde "Mi cuenta".`,
+        });
+      }
+    } catch (err) {
+      const motivo = (err as { response?: { data?: { codigo?: string } } }).response?.data?.codigo;
+      // Si pasó demasiado tiempo o la cuenta se bloqueó, hay que empezar de nuevo con la contraseña
+      const hayQueVolver = motivo === 'desafio_vencido' || motivo === 'cuenta_bloqueada';
+      set({ error: getErrorMessage(err, 'No se pudo verificar el código'), isLoading: false, ...(hayQueVolver ? { desafio: null } : {}) });
+    }
+  },
+
+  cancelarDosPasos: () => set({ desafio: null, error: null }),
+
+  actualizarSesion: (user, token) => {
+    if (token) localStorage.setItem('token', token);
+    set({ user, ...(token ? { token } : {}) });
+  },
+
   logout: () => {
     localStorage.removeItem('token');
-    set({ user: null, token: null, estado: 'lista', error: null, aviso: null });
+    set({ user: null, token: null, estado: 'lista', error: null, aviso: null, desafio: null });
   },
 
   checkAuth: async () => {
@@ -89,6 +139,19 @@ setOnSesionExpirada(() => {
     estado: 'lista',
     aviso: 'Tu sesión venció. Volvé a iniciar sesión.',
   });
+});
+
+// La cuenta quedó con algo pendiente (contraseña nueva o dos pasos) con la sesión abierta:
+// se vuelve a leer el usuario y la ruta protegida muestra la pantalla que corresponde.
+let leyendoPendiente = false;
+setOnCuentaPendiente(() => {
+  const { user } = useAuthStore.getState();
+  if (leyendoPendiente || !user || user.debeCambiarPassword || user.debeActivar2fa) return;
+  leyendoPendiente = true;
+  api.get('/auth/me')
+    .then((res) => useAuthStore.setState({ user: res.data.user }))
+    .catch(() => {})
+    .finally(() => { leyendoPendiente = false; });
 });
 
 /**

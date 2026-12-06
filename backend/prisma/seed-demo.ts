@@ -151,7 +151,7 @@ const argumento = (nombre: string) => process.argv.find((a) => a.startsWith(`--$
 /** Acceso de una familia al Portal del Socio. El acceso es por familia: ve a todos sus socios. */
 async function crearAccesoPortal(clave: string): Promise<string> {
     const rolSocio = await prisma.rol.findUnique({ where: { nombre: "socio" } });
-    if (clave.length < 6) return "⚠️  Acceso al portal NO creado: la clave de --portal-password debe tener al menos 6 caracteres.";
+    if (clave.length < 10) return "⚠️  Acceso al portal NO creado: la clave de --portal-password debe tener al menos 10 caracteres.";
     if (!rolSocio) return "⚠️  Acceso al portal NO creado: falta el rol \"socio\" (corré database/07_portal_socio.sql).";
 
     // Todos los socios con familia (los que carga este script nacen sin una)
@@ -193,7 +193,7 @@ async function crearAccesoPortal(clave: string): Promise<string> {
 async function crearAccesoProfesor(clave: string): Promise<string> {
     const demo = PROFESORES[0];
     const rol = await prisma.rol.findUnique({ where: { nombre: "profesor" } });
-    if (clave.length < 6) return "⚠️  Usuario del profesor NO creado: la clave de --profesor-password debe tener al menos 6 caracteres.";
+    if (clave.length < 10) return "⚠️  Usuario del profesor NO creado: la clave de --profesor-password debe tener al menos 10 caracteres.";
     if (!rol) return "⚠️  Usuario del profesor NO creado: falta el rol \"profesor\" (corré `npm run seed`).";
 
     const ficha = await prisma.profesor.findUnique({

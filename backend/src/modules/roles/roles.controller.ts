@@ -33,6 +33,7 @@ const SELECT_ROL = {
     alcance: true,
     tipo: true,
     activo: true,
+    exige_2fa: true,
     permisos: { where: { activo: true }, select: { permiso: true } },
     _count: { select: { usuarios: { where: { activo: true } } } },
 } as const;
@@ -52,6 +53,7 @@ function presentar(rol: RolLeido) {
         alcance: rol.alcance,
         tipo: rol.tipo,
         activo: rol.activo,
+        exige_2fa: rol.exige_2fa,
         permisos,
         usuarios: rol._count.usuarios,
     };
@@ -122,7 +124,7 @@ export const crearRol = async (req: AuthRequest, res: Response): Promise<void> =
 
         const rol = await prisma.$transaction(async (tx) => {
             const creado = await tx.rol.create({
-                data: { nombre, descripcion: descripcion ?? null, alcance, tipo: "propio" },
+                data: { nombre, descripcion: descripcion ?? null, alcance, tipo: "propio", exige_2fa: Boolean(req.body.exige_2fa) },
                 select: { id: true },
             });
             await guardarPermisos(tx, creado.id, permisos);
@@ -142,10 +144,19 @@ export const editarRol = async (req: AuthRequest, res: Response): Promise<void> 
     try {
         const id = parseId(req.params.id);
         const { nombre, descripcion, alcance, activo } = req.body;
+        const exige2fa: boolean | undefined = req.body.exige_2fa;
 
         const actual = await prisma.rol.findUnique({ where: { id }, select: SELECT_ROL });
         if (!actual) throw new HttpError(404, ERRORES.notFound);
-        if (actual.tipo === "sistema") throw new HttpError(400, "Este rol es del sistema y no se modifica.");
+        if (actual.tipo === "sistema") {
+            // De un rol del sistema lo único que se decide es si exige los dos pasos (pensado para superadmin)
+            const soloDosPasos = exige2fa !== undefined && Object.keys(req.body).every((k) => k === "exige_2fa" || req.body[k] === undefined);
+            if (!soloDosPasos) throw new HttpError(400, "Este rol es del sistema y no se modifica.");
+            const rol = await prisma.rol.update({ where: { id }, data: { exige_2fa: exige2fa }, select: SELECT_ROL });
+            await auditLog({ req, accion: "editar", entidad: "rol", entidad_id: id, detalle: { nombre: rol.nombre, exige_2fa: exige2fa } });
+            res.json({ ok: true, data: presentar(rol) });
+            return;
+        }
 
         const cambiaNombre = nombre !== undefined && nombre !== actual.nombre;
         const cambiaAlcance = alcance !== undefined && alcance !== actual.alcance;
@@ -179,6 +190,7 @@ export const editarRol = async (req: AuthRequest, res: Response): Promise<void> 
                     ...(descripcion !== undefined ? { descripcion } : {}),
                     ...(cambiaAlcance ? { alcance } : {}),
                     ...(activo !== undefined ? { activo } : {}),
+                    ...(exige2fa !== undefined ? { exige_2fa: exige2fa } : {}),
                 },
             });
             if (permisos) await guardarPermisos(tx, id, permisos);

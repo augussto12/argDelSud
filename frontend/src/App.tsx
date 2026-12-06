@@ -30,6 +30,8 @@ const PortalAdminPage = lazy(() => import('./modules/portalAdmin/PortalAdminPage
 const MisCursosPage = lazy(() => import('./modules/profesor/MisCursosPage'));
 const PortalPage = lazy(() => import('./modules/portal/PortalPage'));
 const VerificarCarnetPage = lazy(() => import('./modules/portal/VerificarCarnetPage'));
+const MiCuentaPage = lazy(() => import('./modules/cuenta/MiCuentaPage'));
+const CuentaPendientePage = lazy(() => import('./modules/cuenta/CuentaPendientePage'));
 
 function PantallaCompleta({ children }: { children: React.ReactNode }) {
   return <div className="min-h-screen bg-page flex items-center justify-center p-6">{children}</div>;
@@ -64,6 +66,11 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
 
   if (!user) return <PantallaCompleta><PageLoader text="Cargando..." /></PantallaCompleta>;
 
+  // Con algo pendiente en la cuenta no se entra a ninguna pantalla: primero se resuelve.
+  // (El servidor tampoco responde otra cosa mientras tanto.)
+  if (user.debeCambiarPassword) return <CuentaPendientePage tipo="password" />;
+  if (user.debeActivar2fa) return <CuentaPendientePage tipo="dos-pasos" />;
+
   return <>{children}</>;
 }
 
@@ -86,6 +93,14 @@ function SoloSocio({ children }: { children: React.ReactNode }) {
   if (!user) return <PageLoader />;
   if (user.rol !== ROL_SOCIO) return <Navigate to={homeDeUsuario(user)} replace />;
   return <>{children}</>;
+}
+
+/** "Mi cuenta" del personal va dentro del menú; las familias tienen la suya en el portal. */
+function MiCuentaDelPersonal() {
+  const user = useAuthStore((s) => s.user);
+  if (!user) return <PageLoader />;
+  if (user.rol === ROL_SOCIO) return <Navigate to="/portal/cuenta" replace />;
+  return <MiCuentaPage />;
 }
 
 /** Usuario con sesión pero con un rol sin permisos (o dado de baja). */
@@ -136,6 +151,14 @@ export default function App() {
             </ProtectedRoute>
           } />
 
+          <Route path="/portal/cuenta" element={
+            <ProtectedRoute>
+              <ErrorBoundary>
+                <SoloSocio><MiCuentaPage volverA="/portal" /></SoloSocio>
+              </ErrorBoundary>
+            </ProtectedRoute>
+          } />
+
           <Route path={RUTA_SIN_ACCESO} element={<ProtectedRoute><SinAcceso /></ProtectedRoute>} />
 
           <Route
@@ -167,6 +190,8 @@ export default function App() {
             <Route path="/auditoria" element={<Seccion to="/auditoria"><AuditoriaPage /></Seccion>} />
             <Route path="/usuarios" element={<Seccion to="/usuarios"><UsuariosPage /></Seccion>} />
             <Route path="/roles" element={<Seccion to="/roles"><RolesPage /></Seccion>} />
+            {/* De cualquiera que tenga sesión: no depende de permisos */}
+            <Route path="/mi-cuenta" element={<MiCuentaDelPersonal />} />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

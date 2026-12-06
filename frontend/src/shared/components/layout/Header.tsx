@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { useLocation } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { useUIStore } from '../../hooks/useUIStore';
 import { useAuthStore } from '../../hooks/useAuthStore';
 import { Menu, Moon, Sun, ChevronRight } from 'lucide-react';
@@ -12,7 +12,8 @@ export default function Header() {
 
   // El nombre de la sección sale de la misma lista que arma el menú (shared/navegacion.ts)
   const esEsta = (s: { to: string }) => s.to === location.pathname;
-  const currentLabel = (seccionesDe(user).find(esEsta) ?? SECCIONES.find(esEsta))?.label ?? 'Página';
+  const currentLabel = location.pathname === '/mi-cuenta' ? 'Mi cuenta'
+    : (seccionesDe(user).find(esEsta) ?? SECCIONES.find(esEsta))?.label ?? 'Página';
 
   // Título de la pestaña según la sección
   useEffect(() => {
@@ -42,15 +43,17 @@ export default function Header() {
           aria-label={theme === 'light' ? 'Activar modo oscuro' : 'Activar modo claro'}>
           {theme === 'light' ? <Moon size={18} /> : <Sun size={18} />}
         </button>
-        <div className="hidden sm:flex items-center gap-2.5 pl-3 ml-1 border-l border-card">
+        {/* El usuario: lleva a "Mi cuenta" (contraseña y verificación en dos pasos) */}
+        <Link to="/mi-cuenta" title="Mi cuenta" aria-label={`Mi cuenta (${user?.nombre ?? ''})`}
+          className="flex items-center gap-2.5 sm:pl-3 sm:ml-1 sm:border-l border-card rounded-lg sm:rounded-none hover:opacity-80 transition-opacity">
           <div className="w-8 h-8 rounded-full bg-gradient-to-br from-accent-400 to-primary-400 flex items-center justify-center text-[11px] font-bold text-white">
             {user?.nombre?.charAt(0).toUpperCase() || 'A'}
           </div>
-          <div className="text-xs">
+          <div className="hidden sm:block text-xs">
             <p className="text-heading font-medium leading-tight">{user?.nombre}</p>
             <p className="text-muted capitalize">{user?.rol}</p>
           </div>
-        </div>
+        </Link>
       </div>
     </header>
   );

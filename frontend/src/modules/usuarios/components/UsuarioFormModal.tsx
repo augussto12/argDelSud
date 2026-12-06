@@ -1,6 +1,7 @@
 import Modal from '../../../shared/components/Modal';
-import { ChevronDown, Eye, EyeOff } from 'lucide-react';
-import type { Usuario, Rol, FichaProfesor } from '../hooks/useUsuarios';
+import { ChevronDown, Eye, EyeOff, LockOpen, ShieldOff } from 'lucide-react';
+import { estaBloqueada, type Usuario, type Rol, type FichaProfesor } from '../hooks/useUsuarios';
+import { fmtFechaDeTimestamp } from '../../../shared/utils/format';
 
 interface Props {
   editing: Usuario | null;
@@ -18,13 +19,15 @@ interface Props {
   loading: boolean;
   onClose: () => void;
   onSubmit: () => void;
+  onDesbloquear: (u: Usuario) => void;
+  onQuitarDosPasos: (u: Usuario) => void;
 }
 
 export default function UsuarioFormModal({
   editing, esUnoMismo, form, setForm, roles, fichas,
   showPassword, setShowPassword,
   fieldErrors, setFieldErrors, loading,
-  onClose, onSubmit,
+  onClose, onSubmit, onDesbloquear, onQuitarDosPasos,
 }: Props) {
   // Un usuario cuyo rol ve "solo sus grupos" (como profesor) ES un profesor: se le explica con qué cursos va a entrar
   const esRolProfesor = roles.find(r => String(r.id) === form.rol_id)?.alcance === 'asignados';
@@ -64,13 +67,18 @@ export default function UsuarioFormModal({
             <input type={showPassword ? 'text' : 'password'} value={form.password} maxLength={100} autoComplete="new-password"
               onChange={e => { setForm({ ...form, password: e.target.value }); if (fieldErrors.password) setFieldErrors({ ...fieldErrors, password: '' }); }}
               className={`w-full py-2.5 px-3 pr-10 rounded-lg border bg-input text-body text-sm font-medium ${fieldErrors.password ? 'border-danger-400' : 'border-input'}`}
-              placeholder={editing ? '••••••' : 'Mínimo 6 caracteres'} />
+              placeholder={editing ? '••••••••••' : 'Mínimo 10 caracteres'} />
             <button type="button" onClick={() => setShowPassword(!showPassword)} aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
               className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted hover:text-body cursor-pointer">
               {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
             </button>
           </div>
           {fieldErrors.password && <p className="mt-1 text-xs text-danger-500">{fieldErrors.password}</p>}
+          {!esUnoMismo && (
+            <p className="mt-1 text-xs text-muted">
+              Es provisoria: la primera vez que entre, la persona tiene que elegir la suya{editing ? ', y se le cierran las sesiones abiertas' : ''}.
+            </p>
+          )}
         </div>
         <div>
           <label className="block text-xs font-bold text-muted uppercase tracking-wider mb-1.5">Rol <span className="text-danger-500">*</span></label>
@@ -91,6 +99,38 @@ export default function UsuarioFormModal({
           )}
         </div>
       </div>
+      {/* Seguridad de la cuenta de otra persona. La propia se maneja desde "Mi cuenta". */}
+      {editing && !esUnoMismo && (
+        <div className="mt-6 pt-5 border-t border-card">
+          <p className="block text-xs font-bold text-muted uppercase tracking-wider mb-2">Seguridad de la cuenta</p>
+          <ul className="text-sm text-body space-y-2">
+            <li>{editing.ultimo_ingreso_at ? `Último ingreso: ${fmtFechaDeTimestamp(editing.ultimo_ingreso_at)}.` : 'Todavía no ingresó nunca.'}</li>
+            {editing.debe_cambiar_password && <li>Tiene una contraseña provisoria: va a elegir la suya cuando entre.</li>}
+            {estaBloqueada(editing) && (
+              <li className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-danger-600 font-medium">Bloqueada por intentos fallidos.</span>
+                <button type="button" onClick={() => onDesbloquear(editing)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-card text-xs font-semibold text-body hover-surface transition-colors cursor-pointer">
+                  <LockOpen size={14} /> Desbloquear
+                </button>
+              </li>
+            )}
+            <li className="flex flex-wrap items-center justify-between gap-2">
+              <span>
+                {editing.totp_activo ? 'Usa la verificación en dos pasos.'
+                  : editing.rol.exige_2fa ? 'Su rol exige los dos pasos y todavía no los activó: se le va a pedir al entrar.'
+                  : 'No usa la verificación en dos pasos.'}
+              </span>
+              {editing.totp_activo && (
+                <button type="button" onClick={() => onQuitarDosPasos(editing)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-card text-xs font-semibold text-danger-600 hover-surface transition-colors cursor-pointer">
+                  <ShieldOff size={14} /> Quitar
+                </button>
+              )}
+            </li>
+          </ul>
+        </div>
+      )}
       <div className="flex gap-3 mt-8">
         <button type="button" onClick={onClose} className="flex-1 py-2.5 rounded-xl border border-card text-body font-semibold hover-surface transition-colors cursor-pointer text-sm">
           Cancelar

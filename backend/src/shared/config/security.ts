@@ -28,6 +28,8 @@ export function configureSecurity(app: Express) {
         message: { ok: false, message: "Demasiados intentos de inicio de sesión. Esperá unos minutos." },
     });
     app.use("/api/auth/login", loginLimiter);
+    // El segundo paso (código de la app) tiene el mismo límite: tampoco se puede probar sin fin
+    app.use("/api/auth/2fa/verificar", loginLimiter);
 
     // NOTA: XSS sanitizer custom removido.
     // Razón: Zod valida inputs en el backend, React escapa outputs en el frontend.
