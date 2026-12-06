@@ -80,6 +80,10 @@ model Usuario {
   pagos       Pago[]       @relation("registrado_por")
   pagosAnulados Pago[]     @relation("anulado_por")
   movimientos   Movimiento[] @relation("movimientos_registrados")
+  cierresDeMes        CierreMes[]  @relation("cierres_mes_cerrados")
+  cierresReabiertos   CierreMes[]  @relation("cierres_mes_reabiertos")
+  arqueos             CierreCaja[] @relation("arqueos_hechos")
+  arqueosAnulados     CierreCaja[] @relation("arqueos_anulados")
   alumnosPortal UsuarioAlumno[]
   novedades     Novedad[]
   descuentosOtorgados DescuentoAsignado[] @relation("descuentos_otorgados")
@@ -671,6 +675,7 @@ model Caja {
   creado_at           DateTime     @default(now()) @db.Timestamp(6)
   movimientos         Movimiento[] @relation("caja")
   movimientosDestino  Movimiento[] @relation("caja_destino")
+  arqueos             CierreCaja[]
   medios              MedioPago[]
   reciboMedios        ReciboMedio[]
 
@@ -708,6 +713,56 @@ model Centro {
   disciplinas Disciplina[]
 
   @@map("centros")
+  @@schema("argentinos_del_sud")
+}
+
+// Cierre de un mes de tesorería: desde ahí no se cargan movimientos con fecha de ese mes ni de
+// los anteriores (lo impide un trigger). Guarda la foto del mes. Ver database/17_cierres.sql.
+model CierreMes {
+  id                Int       @id @default(autoincrement())
+  anio              Int
+  mes               Int
+  ingresos          Decimal   @db.Decimal(14, 2)
+  egresos           Decimal   @db.Decimal(14, 2)
+  saldos            Json
+  totales           Json
+  observaciones     String?
+  cerrado_por_id    Int?
+  cerrado_at        DateTime  @default(now()) @db.Timestamp(6)
+  activo            Boolean   @default(true)
+  reabierto_por_id  Int?
+  reabierto_at      DateTime? @db.Timestamp(6)
+  motivo_reapertura String?
+  cerrado_por       Usuario?  @relation("cierres_mes_cerrados", fields: [cerrado_por_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  reabierto_por     Usuario?  @relation("cierres_mes_reabiertos", fields: [reabierto_por_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@map("cierres_mes")
+  @@schema("argentinos_del_sud")
+}
+
+// Arqueo de una caja: lo que debería haber, lo que se contó y la diferencia.
+model CierreCaja {
+  id               Int         @id @default(autoincrement())
+  caja_id          Int
+  fecha            DateTime    @default(dbgenerated("CURRENT_DATE")) @db.Date
+  saldo_sistema    Decimal     @db.Decimal(12, 2)
+  saldo_contado    Decimal     @db.Decimal(12, 2)
+  diferencia       Decimal     @db.Decimal(12, 2)
+  movimiento_id    Int?
+  observaciones    String?
+  cerrado_por_id   Int?
+  creado_at        DateTime    @default(now()) @db.Timestamp(6)
+  activo           Boolean     @default(true)
+  anulado_por_id   Int?
+  anulado_at       DateTime?   @db.Timestamp(6)
+  motivo_anulacion String?
+  caja             Caja        @relation(fields: [caja_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  movimiento       Movimiento? @relation(fields: [movimiento_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  cerrado_por      Usuario?    @relation("arqueos_hechos", fields: [cerrado_por_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  anulado_por      Usuario?    @relation("arqueos_anulados", fields: [anulado_por_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([caja_id, creado_at(sort: Desc)], map: "idx_cierres_caja_caja")
+  @@map("cierres_caja")
   @@schema("argentinos_del_sud")
 }
 
@@ -753,6 +808,8 @@ model Movimiento {
   revierte           Movimiento? @relation("reversion", fields: [revierte_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   revertidoPor       Movimiento? @relation("reversion")
   registrado_por     Usuario?    @relation("movimientos_registrados", fields: [registrado_por_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  // El arqueo de caja que generó este movimiento (la diferencia entre lo contado y el sistema)
+  arqueos            CierreCaja[]
 
   @@index([fecha], map: "idx_movimientos_fecha")
   @@index([caja_id], map: "idx_movimientos_caja")

@@ -119,8 +119,8 @@ process.on("SIGINT", async () => {
  * permisos (database/09_roles_permisos.sql), las tablas de tesorería (database/10_tesoreria.sql),
  * las familias (database/11_familias.sql), las disciplinas (database/12_actividades.sql), las
  * cuotas con concepto y los precios (database/13_cuotas_conceptos.sql), los descuentos
- * (database/14_descuentos.sql), los recibos (database/15_recibos.sql) y la seguridad de las
- * cuentas (database/16_seguridad_cuentas.sql).
+ * (database/14_descuentos.sql), los recibos (database/15_recibos.sql), la seguridad de las
+ * cuentas (database/16_seguridad_cuentas.sql) y los cierres de tesorería (database/17_cierres.sql).
  * Si faltan, es preferible no arrancar y decirlo claro en el log, antes que levantar
  * y que todo falle con un error genérico (sin usuarios.profesor_id no anda ni el login).
  */
@@ -146,7 +146,8 @@ async function verificarEsquema(): Promise<void> {
                 OR (table_name = 'configuracion' AND column_name = 'dia_vencimiento')
                 OR (table_name = 'descuentos_asignados' AND column_name = 'tipo_descuento_id')
                 OR (table_name = 'recibos' AND column_name = 'codigo')
-                OR (table_name = 'codigos_recuperacion' AND column_name = 'huella'))`;
+                OR (table_name = 'codigos_recuperacion' AND column_name = 'huella')
+                OR (table_name = 'cierres_mes' AND column_name = 'saldos'))`;
     } catch (err) {
         // Base caída o sin permisos de lectura del catálogo: no se bloquea el arranque por esto
         logger.warn({ err }, "No se pudo verificar el esquema de la base");
@@ -165,6 +166,7 @@ async function verificarEsquema(): Promise<void> {
         ...(hay("descuentos_asignados") ? [] : ["database/14_descuentos.sql"]),
         ...(hay("recibos") ? [] : ["database/15_recibos.sql"]),
         ...(hay("codigos_recuperacion") ? [] : ["database/16_seguridad_cuentas.sql"]),
+        ...(hay("cierres_mes") ? [] : ["database/17_cierres.sql"]),
     ];
 
     if (faltan.length > 0) {

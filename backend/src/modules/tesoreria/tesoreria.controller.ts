@@ -8,6 +8,7 @@ import { handleError, HttpError } from "../../shared/utils/httpError";
 import { finDeMes, hoyFecha, hoyISO, inicioDeMes, parseFecha, periodoActual } from "../../shared/utils/fechas";
 import { queryBool, queryInt, queryIntEnRango, queryString } from "../../shared/utils/parseQuery";
 import { crearContramovimiento, saldosDeCajas, totalesEntre } from "./tesoreria.service";
+import { exigirMesAbierto, ultimoMesCerrado } from "./cierres.service";
 
 /**
  * Tesorería: plan de cuentas, cajas, movimientos, flujo y reportes.
@@ -159,6 +160,8 @@ export const crearMovimiento = async (req: AuthRequest, res: Response): Promise<
 
         const fecha = req.body.fecha ? parseFecha(req.body.fecha)! : hoyFecha();
         if (fecha > hoyFecha()) throw new HttpError(400, "La fecha no puede ser futura.");
+        // Un mes cerrado no admite movimientos nuevos (además lo impide la base)
+        await exigirMesAbierto(fecha);
 
         const esTransferencia = tipo === "transferencia";
 
@@ -225,6 +228,7 @@ export const anularMovimiento = async (req: AuthRequest, res: Response): Promise
             if (original.origen === "saldo_a_favor" || original.origen === "reclasificacion") {
                 throw new HttpError(400, "Este movimiento es el saldo a favor de un recibo: se anula anulando el recibo, desde la ficha de la familia.");
             }
+            if (original.origen === "arqueo") throw new HttpError(400, "Este movimiento es la diferencia de un arqueo de caja: se anula anulando el arqueo, desde Cierres.");
             if (original.revertidoPor) throw new HttpError(400, "El movimiento ya está anulado.");
 
             return crearContramovimiento(tx, original, req.user!.id, motivo);
@@ -384,7 +388,7 @@ export const exportarMovimientos = async (req: AuthRequest, res: Response): Prom
 
 export const getConfig = async (_req: AuthRequest, res: Response): Promise<void> => {
     try {
-        const [cuentas, cajas, centros, medios] = await Promise.all([
+        const [cuentas, cajas, centros, medios, cerrado] = await Promise.all([
             prisma.cuenta.findMany({
                 orderBy: [{ tipo: "desc" }, { nombre: "asc" }],
                 select: { id: true, nombre: true, tipo: true, padre_id: true, clave: true, activo: true },
@@ -392,8 +396,10 @@ export const getConfig = async (_req: AuthRequest, res: Response): Promise<void>
             saldosDeCajas(),
             prisma.centro.findMany({ orderBy: { nombre: "asc" }, select: { id: true, nombre: true, activo: true } }),
             prisma.medioPago.findMany({ orderBy: { nombre: "asc" }, select: { clave: true, nombre: true, caja_id: true } }),
+            ultimoMesCerrado(),
         ]);
-        res.json({ ok: true, data: { cuentas, cajas, centros, medios } });
+        // cerradoHasta: el último mes cerrado. Los movimientos nuevos llevan fecha posterior.
+        res.json({ ok: true, data: { cuentas, cajas, centros, medios, cerradoHasta: cerrado ? { anio: cerrado.anio, mes: cerrado.mes } : null } });
     } catch (err) {
         handleError(res, err, "Error obteniendo la configuración de tesorería");
     }
@@ -476,6 +482,13 @@ export const editarCaja = async (req: AuthRequest, res: Response): Promise<void>
 
         const actual = await prisma.caja.findUnique({ where: { id }, include: { _count: { select: { medios: true } } } });
         if (!actual) throw new HttpError(404, CONFLICTO_CAJA.notFound);
+
+        // Con meses cerrados, cambiar el saldo inicial cambiaría saldos ya informados
+        const cambiaSaldoInicial = (saldo_inicial !== undefined && !new Decimal(saldo_inicial).equals(actual.saldo_inicial))
+            || (fecha_saldo_inicial !== undefined && parseFecha(fecha_saldo_inicial)!.getTime() !== actual.fecha_saldo_inicial.getTime());
+        if (cambiaSaldoInicial && await ultimoMesCerrado()) {
+            throw new HttpError(400, "Ya hay meses cerrados: el saldo inicial de una caja no se cambia. Si hay una diferencia, registrala con un arqueo.");
+        }
 
         if (activo === false && actual.activo) {
             if (actual._count.medios > 0) throw new HttpError(400, "A esta caja van cobros de cuotas. Cambiá primero a qué caja va cada medio de cobro.");

@@ -3,11 +3,13 @@ import {
     getResumen, getMovimientos, crearMovimiento, anularMovimiento, getFlujo, getReporte, exportarMovimientos,
     getConfig, crearCuenta, editarCuenta, crearCaja, editarCaja, crearCentro, editarCentro, editarMedio,
 } from "./tesoreria.controller";
+import { getCierres, postCerrarMes, postReabrirMes, postArqueo, postAnularArqueo } from "./cierres.controller";
 import { validate } from "../../shared/middlewares/validate";
 import {
     crearMovimientoSchema, anularMovimientoSchema,
     crearCuentaSchema, editarCuentaSchema, crearCajaSchema, editarCajaSchema,
     crearCentroSchema, editarCentroSchema, editarMedioSchema,
+    cerrarMesSchema, reabrirMesSchema, arqueoSchema, anularArqueoSchema,
 } from "./tesoreria.validator";
 import { authenticateToken, requierePermiso } from "../../shared/middlewares/authMiddleware";
 
@@ -31,6 +33,14 @@ router.post("/movimientos/:id/anular", requierePermiso("tesoreria.anular"), vali
 
 // ─── Configuración ───────────────────────────────────
 // Tampoco hay DELETE: una cuenta, una caja o un centro se dan de baja con { activo: false }.
+// ─── Cierre de mes y arqueo de caja ──────────────────
+router.get("/cierres", requierePermiso("tesoreria.ver"), getCierres);
+// El arqueo lo hace quien maneja la caja; cerrar o reabrir un mes y anular un arqueo, tesorería
+router.post("/arqueos", requierePermiso("tesoreria.cargar"), validate(arqueoSchema), postArqueo);
+router.post("/arqueos/:id/anular", requierePermiso("tesoreria.cierres"), validate(anularArqueoSchema), postAnularArqueo);
+router.post("/cierres/mes", requierePermiso("tesoreria.cierres"), validate(cerrarMesSchema), postCerrarMes);
+router.post("/cierres/mes/:id/reabrir", requierePermiso("tesoreria.cierres"), validate(reabrirMesSchema), postReabrirMes);
+
 router.post("/cuentas", requierePermiso("tesoreria.cuentas"), validate(crearCuentaSchema), crearCuenta);
 router.put("/cuentas/:id", requierePermiso("tesoreria.cuentas"), validate(editarCuentaSchema), editarCuenta);
 router.post("/cajas", requierePermiso("tesoreria.cuentas"), validate(crearCajaSchema), crearCaja);

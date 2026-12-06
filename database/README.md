@@ -24,6 +24,7 @@ database/
 ├── 14_descuentos.sql   ← Tipos de descuento, reglas (hermano, segunda actividad) y descuentos asignados
 ├── 15_recibos.sql      ← Recibos numerados por familia, medios de pago y saldo a favor
 ├── 16_seguridad_cuentas.sql ← Cambio de contraseña obligatorio, bloqueo por intentos y verificación en dos pasos
+├── 17_cierres.sql      ← Cierre de mes y arqueo de caja en tesorería
 └── 99_drop_all.sql     ← ⚠️ Elimina todo (solo en dev)
 ```
 
@@ -46,9 +47,10 @@ psql -U user -d mydb -f database/13_cuotas_conceptos.sql
 psql -U user -d mydb -f database/14_descuentos.sql
 psql -U user -d mydb -f database/15_recibos.sql
 psql -U user -d mydb -f database/16_seguridad_cuentas.sql
+psql -U user -d mydb -f database/17_cierres.sql
 ```
 
-El **09** va después del seed: les carga los permisos a los roles que el seed crea. Del **10** al **16** van en ese orden, cada uno después del anterior.
+El **09** va después del seed: les carga los permisos a los roles que el seed crea. Del **10** al **17** van en ese orden, cada uno después del anterior.
 
 ### Actualizar una base que ya existe
 
@@ -67,12 +69,19 @@ psql -U user -d mydb -f database/13_cuotas_conceptos.sql
 psql -U user -d mydb -f database/14_descuentos.sql
 psql -U user -d mydb -f database/15_recibos.sql
 psql -U user -d mydb -f database/16_seguridad_cuentas.sql
+psql -U user -d mydb -f database/17_cierres.sql
 ```
 
 Todos se pueden correr más de una vez y ninguno borra nada. Se corren con el usuario dueño de las tablas (`postgres`),
 en este orden, **antes** de subir el backend nuevo.
 
-- **06**, **08**, **09** y del **10** al **16** son obligatorios: sin ellos el backend no arranca (y dice cuál falta).
+- **06**, **08**, **09** y del **10** al **17** son obligatorios: sin ellos el backend no arranca (y dice cuál falta).
+- **17** agrega dos controles de tesorería. El **cierre de mes** deja fijo ese mes y los anteriores: la base rechaza
+  cualquier movimiento con fecha de un mes cerrado, y lo que haya que corregir se carga con fecha de hoy. Los meses se
+  cierran en orden (la primera vez se puede empezar por cualquier mes terminado) y solo se reabre el último, con motivo.
+  El **arqueo de caja** guarda lo que decía el sistema, lo que se contó y la diferencia; si se registra, entra a las
+  cuentas «Sobrantes de caja» o «Faltantes de caja». El permiso nuevo «Cerrar el mes» lo reciben los roles que ya
+  definían cuentas y cajas. El script no cierra ningún mes.
 - **16** agrega la seguridad de las cuentas. Las contraseñas nuevas tienen al menos 10 caracteres; la que carga un
   administrador es provisoria y la persona elige la suya en el primer ingreso. Quien hoy tiene una contraseña más corta
   entra igual, pero el sistema le pide cambiarla en ese momento (también al `admin` inicial). Cinco intentos fallidos

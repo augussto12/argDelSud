@@ -32,6 +32,30 @@ export const anularMovimientoSchema = z.object({
     motivo: textoRequerido(3, 300, "Contá por qué se anula"),
 });
 
+// ─── Cierres ─────────────────────────────────────────
+export const cerrarMesSchema = z.object({
+    anio: z.number().int().min(2020, "Año inválido").max(2100, "Año inválido"),
+    mes: z.number().int().min(1, "Mes inválido").max(12, "Mes inválido"),
+    observaciones: textoOpcional(500),
+});
+
+export const reabrirMesSchema = z.object({
+    motivo: textoRequerido(5, 300, "Contá por qué se reabre el mes"),
+});
+
+export const arqueoSchema = z.object({
+    caja_id: id,
+    // Lo que se contó. En una cuenta bancaria puede ser negativo (descubierto); en efectivo, no.
+    saldo_contado: z.number({ message: "Ingresá cuánto hay" }).min(-999_999_999, "Monto inválido").max(999_999_999, "Monto demasiado grande"),
+    // Si hay diferencia: registrarla como sobrante o faltante (el saldo queda igual a lo contado)
+    registrar_diferencia: z.boolean().optional(),
+    observaciones: textoOpcional(300),
+});
+
+export const anularArqueoSchema = z.object({
+    motivo: textoRequerido(3, 300, "Contá por qué se anula"),
+});
+
 export const crearCuentaSchema = z.object({
     nombre: textoRequerido(2, 80, "El nombre es requerido"),
     tipo: z.enum(["ingreso", "egreso"], { message: "Tipo de cuenta inválido" }),

@@ -5,7 +5,7 @@ import Modal from '../../shared/components/Modal';
 import { useToastStore } from '../../shared/hooks/useToastStore';
 import { getErrorMessage, getFieldErrors } from '../../shared/utils/apiError';
 import { hoyISO } from '../../shared/utils/format';
-import { BTN_PRIMARIO, BTN_SECUNDARIO, COMPROBANTES, INPUT, LABEL, cuentasEnOrden, type Config, type TipoMovimiento } from './tipos';
+import { BTN_PRIMARIO, BTN_SECUNDARIO, COMPROBANTES, INPUT, LABEL, cuentasEnOrden, nombreDeMes, primerDiaAbierto, type Config, type TipoMovimiento } from './tipos';
 
 interface Props {
   tipoInicial: TipoMovimiento;
@@ -153,8 +153,9 @@ export default function MovimientoModal({ tipoInicial, config, onClose, onGuarda
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className={LABEL}>Fecha</label>
-                <input type="date" className={INPUT} value={fecha} max={hoyISO()} onChange={(e) => setFecha(e.target.value)} />
+                <input type="date" className={INPUT} value={fecha} min={primerDiaAbierto(config.cerradoHasta)} max={hoyISO()} onChange={(e) => setFecha(e.target.value)} />
                 {error('fecha')}
+                {config.cerradoHasta && <p className="text-xs text-muted mt-1">Tesorería está cerrada hasta {nombreDeMes(config.cerradoHasta)}.</p>}
                 {anteriorAlSaldo && <p className="text-xs text-warning-600 mt-1">Es anterior al saldo inicial de la caja: queda registrado, pero no cambia el saldo.</p>}
               </div>
               <div>

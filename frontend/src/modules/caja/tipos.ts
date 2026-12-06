@@ -11,7 +11,7 @@ export interface Movimiento {
   monto: string;
   descripcion: string | null;
   /** manual: lo cargó una persona · cuota: vino del cobro de una cuota · contramovimiento: anula a otro */
-  origen: 'manual' | 'cuota' | 'contramovimiento';
+  origen: 'manual' | 'cuota' | 'contramovimiento' | 'saldo_a_favor' | 'reclasificacion' | 'arqueo';
   comprobante_tipo: string | null;
   comprobante_numero: string | null;
   motivo: string | null;
@@ -47,7 +47,65 @@ export interface Cuenta {
 export interface Centro { id: number; nombre: string; activo: boolean }
 export interface Medio { clave: string; nombre: string; caja_id: number }
 
-export interface Config { cuentas: Cuenta[]; cajas: Caja[]; centros: Centro[]; medios: Medio[] }
+export interface Periodo { anio: number; mes: number }
+
+export interface Config {
+  cuentas: Cuenta[]; cajas: Caja[]; centros: Centro[]; medios: Medio[];
+  /** El último mes cerrado: los movimientos nuevos llevan fecha posterior. null = nunca se cerró ninguno. */
+  cerradoHasta?: Periodo | null;
+}
+
+/** Arqueo de una caja: lo que decía el sistema, lo que se contó y la diferencia (contado − sistema). */
+export interface Arqueo {
+  id: number;
+  fecha: string;
+  saldo_sistema: string;
+  saldo_contado: string;
+  diferencia: string;
+  /** El movimiento que registró la diferencia; null si no se registró o no hubo */
+  movimiento_id: number | null;
+  observaciones: string | null;
+  creado_at: string;
+  activo: boolean;
+  anulado_at: string | null;
+  motivo_anulacion: string | null;
+  caja: Ref;
+  cerrado_por: Ref | null;
+  anulado_por: Ref | null;
+}
+
+export interface MesDeTesoreria extends Periodo {
+  estado: 'en_curso' | 'abierto' | 'cerrado';
+  ingresos: string;
+  egresos: string;
+  /** null en un mes abierto, y en uno que quedó cerrado junto con uno posterior */
+  cierre: {
+    id: number; cerrado_at: string; cerrado_por: string | null; observaciones: string | null;
+    saldos: { caja_id: number; nombre: string; saldo: string }[];
+    sePuedeReabrir: boolean;
+  } | null;
+  reapertura: { reabierto_at: string | null; reabierto_por: string | null; motivo: string | null } | null;
+}
+
+export interface Cierres {
+  actual: Periodo;
+  ultimoCerrado: Periodo | null;
+  /** El mes que toca cerrar ahora (null si no hay ninguno terminado sin cerrar) */
+  proximo: Periodo | null;
+  meses: MesDeTesoreria[];
+  cajas: { id: number; nombre: string; tipo: Caja['tipo']; saldo: string; ultimoArqueo: Arqueo | null }[];
+  arqueos: Arqueo[];
+}
+
+const NOMBRES_DE_MES = ['', 'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+export const nombreDeMes = (p: Periodo): string => `${NOMBRES_DE_MES[p.mes]} de ${p.anio}`;
+
+/** El primer día en el que se pueden cargar movimientos: el 1 del mes siguiente al último cerrado. */
+export function primerDiaAbierto(cerradoHasta?: Periodo | null): string | undefined {
+  if (!cerradoHasta) return undefined;
+  const siguiente = new Date(Date.UTC(cerradoHasta.anio, cerradoHasta.mes, 1));
+  return siguiente.toISOString().slice(0, 10);
+}
 
 export interface Totales { ingresos: string; egresos: string; resultado: string }
 

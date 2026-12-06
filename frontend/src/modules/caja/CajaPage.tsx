@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   Wallet, ListOrdered, TrendingUp, PieChart, Settings, ArrowDownCircle, ArrowUpCircle, ArrowLeftRight,
-  Download, Undo2, Landmark, Banknote, Smartphone,
+  Download, Undo2, Landmark, Banknote, Smartphone, Lock,
 } from 'lucide-react';
 import api from '../../shared/api/client';
 import Modal from '../../shared/components/Modal';
@@ -12,6 +12,7 @@ import { getErrorMessage } from '../../shared/utils/apiError';
 import { MESES, fmtFecha, fmtMoney, hoyISO } from '../../shared/utils/format';
 import MovimientoModal from './MovimientoModal';
 import ConfigTab from './ConfigTab';
+import CierresTab from './CierresTab';
 import {
   BTN_PRIMARIO, BTN_SECUNDARIO, INPUT, LABEL, TIPO_CAJA, cuentasEnOrden,
   type Caja, type Config, type Movimiento, type Resumen, type TipoMovimiento, type Totales,
@@ -24,7 +25,7 @@ import {
  * cuando se cobran. Un movimiento no se edita: si está mal, se anula y se carga de nuevo.
  */
 
-type Tab = 'resumen' | 'movimientos' | 'flujo' | 'reporte' | 'config';
+type Tab = 'resumen' | 'movimientos' | 'flujo' | 'reporte' | 'cierres' | 'config';
 
 const ICONO_CAJA: Record<Caja['tipo'], typeof Wallet> = { efectivo: Banknote, banco: Landmark, billetera: Smartphone };
 
@@ -53,6 +54,7 @@ export default function CajaPage() {
     { key: 'movimientos', label: 'Movimientos', icon: ListOrdered },
     { key: 'flujo', label: 'Flujo', icon: TrendingUp },
     { key: 'reporte', label: 'Por cuenta', icon: PieChart },
+    { key: 'cierres', label: 'Cierres', icon: Lock },
     ...(puedeConfigurar ? [{ key: 'config' as Tab, label: 'Cuentas y cajas', icon: Settings }] : []),
   ];
 
@@ -88,6 +90,7 @@ export default function CajaPage() {
       {tab === 'movimientos' && config && <MovimientosTab config={config} version={version} onCambio={refrescar} />}
       {tab === 'flujo' && <FlujoTab version={version} />}
       {tab === 'reporte' && <ReporteTab version={version} />}
+      {tab === 'cierres' && <CierresTab version={version} onCambio={refrescar} />}
       {tab === 'config' && config && <ConfigTab config={config} onCambio={refrescar} />}
 
       {nuevo && config && (
@@ -126,6 +129,7 @@ function Detalle({ m }: { m: Movimiento }) {
       <p className="font-semibold text-heading text-sm truncate">
         {titulo}
         {m.origen === 'cuota' && <span className="ml-2 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-accent-100 text-accent-700 align-middle">Cuota</span>}
+        {m.origen === 'arqueo' && <span className="ml-2 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-warning-100 text-warning-700 align-middle">Arqueo</span>}
         {m.anulado && <span className="ml-2 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-danger-100 text-danger-700 align-middle">Anulado</span>}
       </p>
       {m.descripcion && <p className="text-xs text-muted truncate">{m.descripcion}</p>}

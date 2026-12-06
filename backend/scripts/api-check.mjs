@@ -1427,6 +1427,99 @@ check('pero sí se decide si exige los dos pasos', r.status === 200 && r.json.da
 if (usrSeg?.id) await call('DELETE', `/usuarios/${usrSeg.id}`);
 if (rolSeg?.id) await call('PUT', `/roles/${rolSeg.id}`, { activo: false });
 
+// ─── Cierre de mes y arqueo de caja ───
+// Al terminar deja todo como estaba: el mes que cierra lo reabre y los arqueos los anula.
+const leerCierres = async () => (await call('GET', '/tesoreria/cierres')).json.data;
+// Si una corrida anterior se cortó con un mes cerrado, se reabre antes de empezar
+for (let i = 0; i < 24; i++) {
+  const pendiente = (await leerCierres())?.meses.find(m => m.cierre?.sePuedeReabrir);
+  if (!pendiente) break;
+  await call('POST', `/tesoreria/cierres/mes/${pendiente.cierre.id}/reabrir`, { motivo: 'Limpieza de una corrida anterior' });
+}
+r = await call('GET', '/tesoreria/cierres');
+let cz = r.json.data;
+check('cierres: lista los meses con su estado, las cajas y los arqueos', r.status === 200 && cz?.meses?.[0]?.estado === 'en_curso' && cz.ultimoCerrado === null && cz.cajas.some(c => c.id === cajaEf.id) && Array.isArray(cz.arqueos), `status ${r.status}`);
+const mesAnt = cz.actual.mes === 1 ? { anio: cz.actual.anio - 1, mes: 12 } : { anio: cz.actual.anio, mes: cz.actual.mes - 1 };
+const finMesAnt = new Date(Date.UTC(mesAnt.anio, mesAnt.mes, 0)).toISOString().slice(0, 10);
+
+// Un usuario que carga movimientos pero no cierra meses
+r = await call('POST', '/roles', { nombre: 'Cajero probe ' + uniq, alcance: 'todo', permisos: ['tesoreria.ver', 'tesoreria.cargar'] });
+const rolCajero = r.json.data;
+r = await call('POST', '/usuarios', { nombre: 'Cajero Probe', email: `cajero${uniq}@test.com`, password: PROVISORIA, rol_id: rolCajero?.id });
+const usrCajero = r.json.data;
+const tkCajero = (await entrar(`cajero${uniq}@test.com`)).json.token;
+
+r = await call('POST', '/tesoreria/cierres/mes', mesAnt, tkCajero);
+check('cerrar un mes pide su propio permiso (403)', r.status === 403, `status ${r.status}`);
+r = await call('POST', '/tesoreria/cierres/mes', cz.actual);
+check('el mes en curso no se puede cerrar (400)', r.status === 400 && /todavía no terminó/.test(r.json.message || ''), `status ${r.status} ${r.json.message}`);
+r = await call('POST', '/tesoreria/cierres/mes', { ...mesAnt, observaciones: 'Cierre de prueba' });
+const cierreMes = r.json.data;
+check('cerrar el mes anterior guarda la foto: saldos por caja, ingresos y egresos', r.status === 201 && Array.isArray(cierreMes?.saldos) && cierreMes.saldos.some(s => s.caja_id === cajaEf.id) && Array.isArray(cierreMes.totales) && cierreMes.ingresos !== undefined, `status ${r.status} ${r.json.message || ''}`);
+r = await call('POST', '/tesoreria/cierres/mes', mesAnt);
+check('un mes cerrado no se cierra dos veces (400)', r.status === 400 && /ya está cerrado/.test(r.json.message || ''), `status ${r.status} ${r.json.message}`);
+r = await call('POST', '/tesoreria/movimientos', { tipo: 'egreso', monto: 100, cuenta_id: ctaEgreso.id, caja_id: cajaEf.id, fecha: finMesAnt, descripcion: 'Tarde probe ' + uniq });
+check('no se cargan movimientos con fecha de un mes cerrado (400, y dice qué hacer)', r.status === 400 && /cerrada hasta/.test(r.json.message || ''), `status ${r.status} ${r.json.message}`);
+r = await call('POST', '/tesoreria/movimientos', { tipo: 'egreso', monto: 100, cuenta_id: ctaEgreso.id, caja_id: cajaEf.id, fecha: `${mesAnt.anio - 1}-06-15` });
+check('ni de un mes anterior al cerrado (400)', r.status === 400, `status ${r.status}`);
+r = await call('POST', '/tesoreria/movimientos', { tipo: 'egreso', monto: 100, cuenta_id: ctaEgreso.id, caja_id: cajaEf.id, descripcion: 'Abierto probe ' + uniq });
+check('en el mes abierto se sigue cargando normalmente', r.status === 201, `status ${r.status}`);
+if (r.json.data?.id) await call('POST', `/tesoreria/movimientos/${r.json.data.id}/anular`, { motivo: 'Prueba automática' });
+r = await call('GET', '/tesoreria/config');
+check('la configuración informa hasta qué mes está cerrado', r.json.data?.cerradoHasta?.mes === mesAnt.mes && r.json.data?.cerradoHasta?.anio === mesAnt.anio, JSON.stringify(r.json.data?.cerradoHasta));
+const cajaEfCfg = r.json.data.cajas.find(c => c.id === cajaEf.id);
+r = await call('PUT', `/tesoreria/cajas/${cajaEf.id}`, { saldo_inicial: Number(cajaEfCfg.saldo_inicial) + 1 });
+check('con meses cerrados no se cambia el saldo inicial de una caja (400)', r.status === 400, `status ${r.status}`);
+r = await call('PUT', `/tesoreria/cajas/${cajaEf.id}`, { nombre: cajaEfCfg.nombre });
+check('pero sí el resto de sus datos', r.status === 200, `status ${r.status}`);
+cz = await leerCierres();
+const mesCerrado = cz.meses.find(m => m.anio === mesAnt.anio && m.mes === mesAnt.mes);
+check('el mes figura cerrado, con quién lo cerró, y es el único que se puede reabrir', mesCerrado?.estado === 'cerrado' && !!mesCerrado.cierre?.cerrado_por && mesCerrado.cierre.sePuedeReabrir === true && cz.proximo === null && cz.ultimoCerrado?.mes === mesAnt.mes, JSON.stringify({ e: mesCerrado?.estado, p: cz.proximo }));
+r = await call('POST', `/tesoreria/cierres/mes/${cierreMes?.id}/reabrir`, { motivo: 'no' });
+check('reabrir un mes pide un motivo (400)', r.status === 400, `status ${r.status}`);
+r = await call('POST', `/tesoreria/cierres/mes/${cierreMes?.id}/reabrir`, { motivo: 'Prueba automática' }, tkCajero);
+check('y el permiso de cierres (403)', r.status === 403, `status ${r.status}`);
+r = await call('POST', `/tesoreria/cierres/mes/${cierreMes?.id}/reabrir`, { motivo: 'Prueba automática: faltaba cargar un gasto' });
+check('el último mes cerrado se reabre, y queda registrado quién y por qué', r.status === 200 && r.json.data?.activo === false && !!r.json.data?.reabierto_at, `status ${r.status} ${r.json.message || ''}`);
+r = await call('POST', `/tesoreria/cierres/mes/${cierreMes?.id}/reabrir`, { motivo: 'Prueba automática otra vez' });
+check('un mes abierto no se reabre de nuevo (400)', r.status === 400, `status ${r.status}`);
+cz = await leerCierres();
+const mesReabierto = cz.meses.find(m => m.anio === mesAnt.anio && m.mes === mesAnt.mes);
+check('el mes vuelve a figurar abierto, con el motivo de la reapertura, y es el que toca cerrar', mesReabierto?.estado === 'abierto' && /faltaba cargar/.test(mesReabierto.reapertura?.motivo || '') && cz.ultimoCerrado === null && cz.proximo !== null, JSON.stringify({ e: mesReabierto?.estado, p: cz.proximo }));
+r = await call('POST', '/tesoreria/movimientos', { tipo: 'egreso', monto: 100, cuenta_id: ctaEgreso.id, caja_id: cajaEf.id, fecha: finMesAnt, descripcion: 'Reabierto probe ' + uniq });
+check('y admite otra vez movimientos con su fecha', r.status === 201, `status ${r.status} ${r.json.message || ''}`);
+if (r.json.data?.id) await call('POST', `/tesoreria/movimientos/${r.json.data.id}/anular`, { motivo: 'Prueba automática' });
+
+// Arqueo de caja
+const saldoArq = (await saldosTes()).ef;
+r = await call('POST', '/tesoreria/arqueos', { caja_id: cajaEf.id, saldo_contado: saldoArq }, tkCajero);
+const arqueoJusto = r.json.data;
+check('arqueo sin diferencia: lo hace quien carga movimientos y no genera ningún movimiento', r.status === 201 && Number(arqueoJusto?.diferencia) === 0 && arqueoJusto.movimiento_id === null && Number(arqueoJusto.saldo_sistema) === saldoArq, `status ${r.status} ${r.json.message || ''}`);
+r = await call('POST', '/tesoreria/arqueos', { caja_id: cajaEf.id, saldo_contado: saldoArq - 150.5, observaciones: 'Faltan 150,50' });
+const arqueoFalta = r.json.data;
+check('arqueo con faltante: guarda sistema, contado y diferencia, y la registra como movimiento', r.status === 201 && Number(arqueoFalta?.diferencia) === -150.5 && arqueoFalta.movimiento_id !== null, `status ${r.status} dif=${arqueoFalta?.diferencia}`);
+check('después del arqueo el saldo del sistema es igual a lo contado', Math.abs((await saldosTes()).ef - (saldoArq - 150.5)) < 0.005, `saldo ${(await saldosTes()).ef}`);
+r = await call('POST', `/tesoreria/movimientos/${arqueoFalta?.movimiento_id}/anular`, { motivo: 'Prueba automática' });
+check('la diferencia de un arqueo no se anula como un movimiento suelto (400)', r.status === 400 && /arqueo/.test(r.json.message || ''), `status ${r.status} ${r.json.message}`);
+r = await call('POST', `/tesoreria/arqueos/${arqueoFalta?.id}/anular`, { motivo: 'Prueba automática' }, tkCajero);
+check('anular un arqueo pide el permiso de cierres (403)', r.status === 403, `status ${r.status}`);
+r = await call('POST', `/tesoreria/arqueos/${arqueoFalta?.id}/anular`, { motivo: 'Prueba automática: conté mal' });
+check('un arqueo mal cargado se anula y el saldo vuelve a ser el de antes', r.status === 200 && r.json.data?.activo === false && Math.abs((await saldosTes()).ef - saldoArq) < 0.005, `status ${r.status} saldo ${(await saldosTes()).ef}`);
+r = await call('POST', `/tesoreria/arqueos/${arqueoFalta?.id}/anular`, { motivo: 'Prueba automática otra vez' });
+check('un arqueo anulado no se anula de nuevo (400)', r.status === 400, `status ${r.status}`);
+r = await call('POST', '/tesoreria/arqueos', { caja_id: cajaEf.id, saldo_contado: saldoArq + 80, registrar_diferencia: false });
+const arqueoSobra = r.json.data;
+check('se puede dejar anotada la diferencia sin registrarla: el saldo no cambia', r.status === 201 && Number(arqueoSobra?.diferencia) === 80 && arqueoSobra.movimiento_id === null && Math.abs((await saldosTes()).ef - saldoArq) < 0.005, `status ${r.status}`);
+r = await call('POST', '/tesoreria/arqueos', { caja_id: cajaEf.id, saldo_contado: -5 });
+check('en efectivo no se puede contar menos de cero (400)', r.status === 400, `status ${r.status}`);
+r = await call('POST', '/tesoreria/arqueos', { caja_id: 999999, saldo_contado: 10 });
+check('arqueo de una caja que no existe (400)', r.status === 400, `status ${r.status}`);
+cz = await leerCierres();
+check('la caja muestra su último arqueo vigente y el historial incluye los anulados', cz.cajas.find(c => c.id === cajaEf.id)?.ultimoArqueo?.id === arqueoSobra?.id && cz.arqueos.some(a => a.id === arqueoFalta?.id && a.activo === false && !!a.motivo_anulacion), JSON.stringify(cz.cajas.find(c => c.id === cajaEf.id)?.ultimoArqueo?.id));
+for (const a of [arqueoJusto, arqueoSobra]) if (a?.id) await call('POST', `/tesoreria/arqueos/${a.id}/anular`, { motivo: 'Limpieza de la prueba automática' });
+if (usrCajero?.id) await call('DELETE', `/usuarios/${usrCajero.id}`);
+if (rolCajero?.id) await call('PUT', `/roles/${rolCajero.id}`, { activo: false });
+
 // ─── Limpieza ───
 // Se restauran las opciones y los precios que la prueba cambió (los precios se anulan: no se borran)
 for (const id of preciosDePrueba) await call('PATCH', `/precios/${id}/anular`);
