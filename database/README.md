@@ -110,14 +110,17 @@ en este orden, **antes** de subir el backend nuevo.
   entra igual, pero el sistema le pide cambiarla en ese momento (también al `admin` inicial). Cinco intentos fallidos
   seguidos bloquean la cuenta 15 minutos; un administrador la puede desbloquear desde Usuarios. La verificación en dos
   pasos (código en el teléfono) la activa cada uno desde «Mi cuenta» y se puede exigir por rol desde Roles y permisos.
-  El script no cambia ninguna contraseña ni le exige los dos pasos a nadie.
+  El script no cambia ninguna contraseña. Los dos pasos nacen **obligatorios para los roles que manejan plata** (los que
+  cobran, anulan cobros o cargan tesorería: de entrada `superadmin`, `admin` y `Tesorería`): en su próximo ingreso el
+  sistema los lleva a activarlos con el teléfono. Se cambia por rol desde Roles y permisos, y volver a correr el script
+  no pisa lo que el club haya decidido.
 - **15** crea los recibos: todo cobro sale con un recibo numerado, que es de una familia y puede cubrir varias cuotas y
   pagarse con más de un medio. Lo que una familia paga de más queda como saldo a favor (cuenta «Pagos a cuenta» de tesorería)
   y se aplica solo a sus próximas cuotas. Un recibo no se borra: se anula, con motivo. La base rechaza borrar o cambiar el
   importe de recibos y pagos. Los pagos que ya existían reciben su recibo (uno por pago, numerados por fecha) la primera
   vez que arranca el backend nuevo.
-- **14** crea los tipos de descuento con sus valores iniciales (Hermano 50 %, Segunda actividad 0 %, Comisión directiva 100 %,
-  Personal del club 0 %, Beca) y copia las becas que ya existían como descuentos asignados de tipo Beca. La tabla `becas`
+- **14** crea los tipos de descuento con sus valores iniciales (Hermano 50 % sobre la actividad, Segunda actividad 0 %,
+  Comisión directiva 100 % —también sobre la cuota social: sus hijos no pagan nada—, Personal del club 0 %, Beca) y copia las becas que ya existían como descuentos asignados de tipo Beca. La tabla `becas`
   queda como dato viejo. Los porcentajes se cambian desde **Descuentos y becas → Tipos y reglas**.
 - **13** agrega a las cuotas el socio, el concepto (social o actividad), el vencimiento y la frase que explica el descuento.
   A las cuotas que ya existían no les cambia ningún importe. Crea la tabla de precios (cada grupo conserva el suyo como

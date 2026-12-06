@@ -16,7 +16,10 @@
 --     columnas el backend no arranca (lo avisa en el log y se detiene).
 --
 -- Es idempotente (se puede correr más de una vez) y no cambia ninguna contraseña.
--- Nadie queda afuera al actualizar: los dos pasos arrancan sin exigirse en ningún rol.
+-- Los dos pasos nacen obligatorios para los roles que manejan plata (los que cobran, anulan
+-- cobros o cargan tesorería) y para la administración general. Nadie queda afuera: en su
+-- próximo ingreso el sistema los lleva a activarlos, con el teléfono en la mano. El club lo
+-- cambia después desde Roles, y volver a correr este script no pisa lo que haya decidido.
 
 SET search_path TO argentinos_del_sud;
 
@@ -51,8 +54,23 @@ CREATE TABLE IF NOT EXISTS codigos_recuperacion (
 
 CREATE INDEX IF NOT EXISTS idx_codigos_recuperacion_usuario ON codigos_recuperacion(usuario_id) WHERE activo;
 
--- Cada rol dice si quien lo tiene debe usar los dos pasos (pensado para quien maneja plata)
-ALTER TABLE roles ADD COLUMN IF NOT EXISTS exige_2fa BOOLEAN NOT NULL DEFAULT FALSE;
+-- Cada rol dice si quien lo tiene debe usar los dos pasos. Al crear la columna quedan obligados
+-- los roles que manejan plata; un rol que el club arme después lo decide con su casilla.
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                    WHERE table_schema = 'argentinos_del_sud' AND table_name = 'roles' AND column_name = 'exige_2fa') THEN
+        ALTER TABLE roles ADD COLUMN exige_2fa BOOLEAN NOT NULL DEFAULT FALSE;
+
+        UPDATE roles r SET exige_2fa = TRUE
+         WHERE r.activo
+           AND (r.nombre = 'superadmin'
+                OR EXISTS (SELECT 1 FROM rol_permisos rp
+                            WHERE rp.rol_id = r.id AND rp.activo
+                              AND rp.permiso IN ('cuotas.cobrar', 'cuotas.anular_cobro', 'cuotas.ajustar',
+                                                 'tesoreria.cargar', 'tesoreria.anular', 'tesoreria.cuentas')));
+    END IF;
+END $$;
 
 -- Si la aplicación se conecta con un usuario que no es el dueño de las tablas:
 -- GRANT SELECT, INSERT, UPDATE ON codigos_recuperacion TO tu_usuario;

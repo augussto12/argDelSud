@@ -52,8 +52,9 @@ export const getCierres = async (_req: AuthRequest, res: Response): Promise<void
         const meses = [];
         for (let n = orden(actual); n >= orden(desde); n--) {
             const p = periodoDe(n);
-            // Antes del primer movimiento no hay nada que mostrar
-            if (n !== orden(actual) && (!primerMes || n < orden(primerMes))) continue;
+            // Antes del primer movimiento no hay nada que mostrar, salvo un mes que se cerró o se reabrió
+            const conCierre = cierres.some((c) => c.anio === p.anio && c.mes === p.mes);
+            if (n !== orden(actual) && !conCierre && (!primerMes || n < orden(primerMes))) continue;
             const cierre = vigentes.find((c) => c.anio === p.anio && c.mes === p.mes) ?? null;
             const cerrado = Boolean(ultimo && n <= orden(ultimo));
             // Si se reabrió, se muestra quién y por qué

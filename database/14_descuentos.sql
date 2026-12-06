@@ -96,6 +96,8 @@ END $$;
 
 -- ─── Tipos iniciales (el club los cambia desde la pantalla) ──
 -- Hermano 50 % y comisión directiva 100 % son los valores que el club dijo en la reunión.
+-- El hermano paga la mitad de la actividad (la social, entera). Los hijos de comisión directiva
+-- "no pagan cuota": el descuento también alcanza a la cuota social, así no les queda nada por pagar.
 -- Segunda actividad y personal del club quedan en 0 % hasta que el club los defina.
 INSERT INTO tipos_descuento (nombre, clase, porcentaje)
 SELECT 'Hermano', 'regla_hermano', 50
@@ -105,10 +107,10 @@ INSERT INTO tipos_descuento (nombre, clase, porcentaje)
 SELECT 'Segunda actividad', 'regla_segunda_actividad', 0
  WHERE NOT EXISTS (SELECT 1 FROM tipos_descuento WHERE clase = 'regla_segunda_actividad');
 
-INSERT INTO tipos_descuento (nombre, clase, porcentaje) VALUES
-    ('Comisión directiva', 'condicion', 100),
-    ('Personal del club',  'condicion', 0),
-    ('Beca',               'beca',      NULL)
+INSERT INTO tipos_descuento (nombre, clase, porcentaje, alcanza_social) VALUES
+    ('Comisión directiva', 'condicion', 100,  TRUE),
+    ('Personal del club',  'condicion', 0,    FALSE),
+    ('Beca',               'beca',      NULL, FALSE)
 ON CONFLICT (nombre) DO NOTHING;
 
 -- ─── Las becas que ya existían pasan a ser descuentos asignados ──

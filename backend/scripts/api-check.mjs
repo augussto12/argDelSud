@@ -100,6 +100,24 @@ check('login admin', r.status === 200 && !!r.json.token && r.json.user?.debeCamb
 token = r.json.token;
 claves.set('admin@argdelsud.com', CLAVE_ADMIN);
 
+// En una base recién creada los roles que manejan plata exigen la verificación en dos pasos. El
+// admin los activa, se comprueba qué roles nacieron obligados y se les quita la exigencia, para
+// que el resto de la prueba entre solo con contraseña (los dos pasos se prueban más abajo).
+if (r.json.user?.debeActivar2fa) {
+  const frenado = await call('GET', '/alumnos');
+  check('en una base nueva, quien maneja plata tiene que activar los dos pasos (403 activar_2fa)', frenado.status === 403 && frenado.json.codigo === 'activar_2fa', `status ${frenado.status} codigo=${frenado.json.codigo}`);
+  const secretoAdmin = (await call('POST', '/auth/2fa/iniciar', {})).json.data?.secreto;
+  r = await call('POST', '/auth/2fa/activar', { codigo: codigoDeLaApp(secretoAdmin, pasoActual()) });
+  check('el admin los activa y ya puede trabajar', r.status === 200 && r.json.user?.debeActivar2fa === false, `status ${r.status} ${r.json.message || ''}`);
+  const rolesDeEntrada = (await call('GET', '/roles')).json.data || [];
+  const obligados = rolesDeEntrada.filter((x) => x.exige_2fa).map((x) => x.nombre).sort();
+  check('nacen obligados la administración general, la administración y tesorería; profesores y familias no',
+    JSON.stringify(obligados) === JSON.stringify(['Tesorería', 'admin', 'superadmin']), `obligados=${obligados}`);
+  for (const rol of rolesDeEntrada.filter((x) => x.exige_2fa)) await call('PUT', `/roles/${rol.id}`, { exige_2fa: false });
+  r = await call('POST', '/auth/2fa/desactivar', { password: CLAVE_ADMIN });
+  check('cuando el rol deja de exigirlos, el admin los puede desactivar', r.status === 200, `status ${r.status} ${r.json.message || ''}`);
+}
+
 r = await call('POST', '/auth/login', { email: 'Admin@ArgDelSud.com', password: CLAVE_ADMIN }, '');
 check('login no distingue mayúsculas en el email', r.status === 200, `status ${r.status}`);
 
@@ -157,6 +175,8 @@ check('vienen cargados los tipos de descuento: las dos reglas, comisión directi
 // Las reglas, en los valores con los que vienen (al final se dejan como estaban)
 if (tipoHermano) await call('PUT', `/descuentos/tipos/${tipoHermano.id}`, { porcentaje: 50, alcanza_social: false, activo: true, escalas: [] });
 if (reglaSegunda) await call('PUT', `/descuentos/tipos/${reglaSegunda.id}`, { porcentaje: 0, alcanza_social: false, activo: true, escalas: [] });
+check('comisión directiva nace al 100 % y alcanza también a la cuota social (sus hijos no pagan nada)',
+  Number(tipoComision?.porcentaje) === 100 && tipoComision?.alcanza_social === true, `porcentaje=${tipoComision?.porcentaje} social=${tipoComision?.alcanza_social}`);
 if (tipoComision) await call('PUT', `/descuentos/tipos/${tipoComision.id}`, { porcentaje: 100, alcanza_social: false, activo: true });
 
 // ─── Alumnos ───
@@ -933,10 +953,25 @@ check('una condición de la familia deja en $0 las cuotas pendientes de sus hijo
   `status ${r.status} recalculadas=${r.json.cuotasRecalculadas} monto=${cH2.monto_final} ${r.json.message || ''}`);
 check('una cuota ya pagada no se recalcula nunca', Number(cH1.monto_final) === 40000 && cH1.estado === 'pagada', `monto=${cH1.monto_final}`);
 const socialH2 = (await cuotasDe(h2.id, 'social'))[0];
-check('la condición no alcanza a la cuota social (salvo que el tipo lo diga)', Number(socialH2?.monto_final) === 7000 && socialH2.estado === 'pendiente', `social=${socialH2?.monto_final}`);
+check('una condición sin esa marca no alcanza a la cuota social', Number(socialH2?.monto_final) === 7000 && socialH2.estado === 'pendiente', `social=${socialH2?.monto_final}`);
 r = await call('PATCH', `/descuentos/${condicion.id}/desactivar`, { aplicar_cuota_actual: true });
 cH2 = (await cuotasDe(h2.id))[0];
 check('al quitar el descuento, la cuota que había quedado en $0 vuelve a su importe', r.status === 200 && Number(cH2.monto_final) === 15000 && cH2.estado === 'pendiente', `status ${r.status} monto=${cH2.monto_final} estado=${cH2.estado}`);
+
+// Como nace el tipo (alcanza a la cuota social), al hijo de comisión directiva no le queda nada por pagar
+await call('PUT', `/descuentos/tipos/${tipoComision.id}`, { alcanza_social: true });
+r = await call('POST', '/descuentos', { tipo_descuento_id: tipoComision.id, familia_id: famH, motivo: 'probe social', ...fechas, aplicar_cuota_actual: true });
+const condicionSocial = r.json.data;
+let pendientesH2 = [...(await cuotasDe(h2.id)), ...(await cuotasDe(h2.id, 'social'))];
+check('hijo de comisión directiva: ni la actividad ni la cuota social le quedan por pagar',
+  r.status === 201 && pendientesH2.length === 2 && pendientesH2.every((c) => Number(c.monto_final) === 0 && c.estado === 'pagada'),
+  `status ${r.status} cuotas=${pendientesH2.map((c) => `${c.monto_final}/${c.estado}`)}`);
+r = await call('PATCH', `/descuentos/${condicionSocial?.id}/desactivar`, { aplicar_cuota_actual: true });
+pendientesH2 = [...(await cuotasDe(h2.id)), ...(await cuotasDe(h2.id, 'social'))];
+check('y al quitárselo vuelven las dos a su importe',
+  r.status === 200 && pendientesH2.map((c) => Number(c.monto_final)).sort((a, b) => a - b).join() === '7000,15000' && pendientesH2.every((c) => c.estado === 'pendiente'),
+  `status ${r.status} cuotas=${pendientesH2.map((c) => `${c.monto_final}/${c.estado}`)}`);
+await call('PUT', `/descuentos/tipos/${tipoComision.id}`, { alcanza_social: false });
 
 r = await call('POST', '/descuentos', { tipo_descuento_id: tipoComision.id, inscripcion_id: inscH2.id, ...fechas });
 check('una condición no se asigna a una actividad', r.status === 400, `status ${r.status}`);
@@ -964,7 +999,7 @@ r = await call('GET', '/descuentos?estado=por_vencer');
 check('una beca que vence en menos de 30 días aparece en «vencen pronto»', r.status === 200 && r.json.data.some(d => d.id === becaFija.id && d.estado === 'por_vencer' && d.dias_para_vencer <= 10), `status ${r.status}`);
 r = await call('GET', `/descuentos?familia_id=${famH}&estado=todos`);
 check('descuentos de una familia: los suyos y los de sus socios, también los dados de baja',
-  r.status === 200 && r.json.data.length === 2 && r.json.data.some(d => d.id === condicion.id && d.estado === 'inactivo') && r.json.data.some(d => d.id === becaFija.id && d.familia?.id === famH), `n=${r.json.data?.length}`);
+  r.status === 200 && r.json.data.length === 3 && r.json.data.some(d => d.id === condicion.id && d.estado === 'inactivo') && r.json.data.some(d => d.id === condicionSocial?.id && d.estado === 'inactivo') && r.json.data.some(d => d.id === becaFija.id && d.familia?.id === famH), `n=${r.json.data?.length}`);
 r = await call('PATCH', `/descuentos/${becaFija.id}`, { monto_fijo: null, porcentaje: 25, aplicar_cuota_actual: true });
 cH2 = (await cuotasDe(h2.id))[0];
 check('editar una beca: de monto fijo a porcentaje', r.status === 200 && r.json.data.porcentaje === 25 && r.json.data.monto_fijo === null && Number(cH2.monto_final) === 22500, `status ${r.status} monto=${cH2.monto_final} ${r.json.message || ''}`);
@@ -1090,6 +1125,9 @@ check('verificación pública del recibo (QR): sin login y sin datos de más',
   `status ${r.status}`);
 check('en el recibo que ve la familia la cuota social va sumada a la actividad: un solo renglón',
   r.json.data?.items.length === 1 && r.json.data.items[0].monto === 15000 && r.json.data.items[0].descripcion.includes('Preliga'), `items=${JSON.stringify(r.json.data?.items)}`);
+r = await call('GET', `/cobros/recibos/${reciboParcial.id}`);
+check('el recibo, puertas adentro, trae el teléfono y el mail del titular para mandárselo',
+  r.status === 200 && !!r.json.data?.responsable && 'telefono' in r.json.data.responsable && 'email' in r.json.data.responsable, `status ${r.status} responsable=${JSON.stringify(r.json.data?.responsable)}`);
 r = await call('GET', `/cobros/verificar/${reciboDeMas.codigo}`, undefined, '');
 check('un recibo anulado figura como anulado al verificarlo', r.status === 200 && r.json.data.anulado === true, `status ${r.status}`);
 r = await call('GET', `/cobros/verificar/${'0'.repeat(32)}`, undefined, '');

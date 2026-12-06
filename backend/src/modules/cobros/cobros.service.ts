@@ -420,7 +420,7 @@ const SELECT_RECIBO = {
     familia: {
         select: {
             id: true, nombre: true,
-            responsables: { where: { activo: true, es_titular: true }, select: { nombre: true, telefono: true } },
+            responsables: { where: { activo: true, es_titular: true }, select: { nombre: true, telefono: true, email: true } },
         },
     },
     registrado_por: { select: { id: true, nombre: true } },

@@ -25,7 +25,7 @@ export interface Recibo {
   anulado_at: string | null;
   motivo_anulacion: string | null;
   familia: { id: number; nombre: string };
-  responsable: { nombre: string; telefono: string | null } | null;
+  responsable: { nombre: string; telefono: string | null; email?: string | null } | null;
   registrado_por: { id: number; nombre: string } | null;
   anulado_por: { id: number; nombre: string } | null;
   /** a_verificar: una transferencia que tesorería todavía no confirmó contra el banco */
@@ -103,6 +103,12 @@ export function mensajeDeRecibo(r: Recibo): string {
     `Total: ${fmtMoney(r.total)}`,
     `Lo podés ver acá: ${urlDeRecibo(r.codigo)}`,
   ].join('\n');
+}
+
+/** Abre el programa de correo con el recibo listo para mandarle al titular de la familia. */
+export function linkMailDeRecibo(email: string, r: Recibo): string {
+  const asunto = `Recibo ${numeroDeRecibo(r.numero)} · Club Argentinos del Sud`;
+  return `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent(asunto)}&body=${encodeURIComponent(mensajeDeRecibo(r))}`;
 }
 
 /** Reemplaza {responsable}, {socios} y {monto} en el mensaje de aviso de deuda. */

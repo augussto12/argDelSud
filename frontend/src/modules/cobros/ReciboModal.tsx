@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Printer, MessageCircle, ExternalLink, Ban, CheckCircle2 } from 'lucide-react';
+import { Printer, MessageCircle, Mail, ExternalLink, Ban, CheckCircle2 } from 'lucide-react';
 import api from '../../shared/api/client';
 import Modal from '../../shared/components/Modal';
 import { useToastStore } from '../../shared/hooks/useToastStore';
@@ -8,7 +8,7 @@ import { usePuede } from '../../shared/hooks/useAuthStore';
 import { getErrorMessage } from '../../shared/utils/apiError';
 import { fmtFecha, fmtFechaDeTimestamp, fmtHoraDeTimestamp, fmtMoney } from '../../shared/utils/format';
 import { linkWhatsApp } from '../familias/tipos';
-import { BTN_PRIMARIO, BTN_SECUNDARIO, INPUT, LABEL, mensajeDeRecibo, numeroDeRecibo, periodoDe, urlDeRecibo, type Recibo } from './tipos';
+import { BTN_PRIMARIO, BTN_SECUNDARIO, INPUT, LABEL, linkMailDeRecibo, mensajeDeRecibo, numeroDeRecibo, periodoDe, urlDeRecibo, type Recibo } from './tipos';
 
 interface Props {
   recibo: Recibo;
@@ -28,6 +28,7 @@ export default function ReciboModal({ recibo: inicial, recienEmitido = false, on
   const [guardando, setGuardando] = useState(false);
 
   const telefono = recibo.responsable?.telefono ?? null;
+  const email = recibo.responsable?.email ?? null;
 
   const anular = async () => {
     if (motivo.trim().length < 5 || guardando) return;
@@ -132,6 +133,13 @@ export default function ReciboModal({ recibo: inicial, recienEmitido = false, on
             </a>
           ) : (
             <span className={`${BTN_SECUNDARIO} opacity-50 cursor-not-allowed`} title="La familia no tiene un teléfono cargado"><MessageCircle className="w-4 h-4" /> WhatsApp</span>
+          )}
+          {email ? (
+            <a href={linkMailDeRecibo(email, recibo)} className={BTN_SECUNDARIO} title={`Se abre tu correo con el recibo listo para mandarle a ${email}`}>
+              <Mail className="w-4 h-4 text-accent-500" /> Mail
+            </a>
+          ) : (
+            <span className={`${BTN_SECUNDARIO} opacity-50 cursor-not-allowed`} title="La familia no tiene un mail cargado"><Mail className="w-4 h-4" /> Mail</span>
           )}
           <a href={urlDeRecibo(recibo.codigo)} target="_blank" rel="noreferrer" className={BTN_SECUNDARIO}><ExternalLink className="w-4 h-4" /> Ver</a>
           {puedeAnular && !recibo.anulado && (

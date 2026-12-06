@@ -538,6 +538,47 @@ function ReporteTab({ version }: { version: number }) {
   const [anio, setAnio] = useState(ahora.getFullYear());
   const [datos, setDatos] = useState<{ cuentas: FilaCuenta[]; centros: FilaCentro[]; totales: Totales } | null>(null);
   const [error, setError] = useState('');
+  const puedeExportar = usePuede('tesoreria.exportar');
+
+  /** El reporte del mes en una planilla: una hoja por cuenta y otra por centro, con los importes como números. */
+  const descargar = async () => {
+    if (!datos) return;
+    try {
+      const { default: writeExcelFile } = await import('write-excel-file/browser');
+      const mesElegido = mes || ahora.getMonth() + 1;
+      const negrita = (value: string) => ({ value, fontWeight: 'bold' as const });
+      const plata = (valor: string | number, fuerte = false) => ({ value: Number(valor), type: Number, format: '#,##0.00', ...(fuerte ? { fontWeight: 'bold' as const } : {}) });
+      const deTipo = (tipo: 'ingreso' | 'egreso') => datos.cuentas.filter((c) => c.tipo === tipo);
+      const suma = (filas: FilaCuenta[]) => filas.reduce((s, c) => s + Number(c.anterior), 0);
+      const bloque = (titulo: string, filas: FilaCuenta[], total: string) => [
+        ...filas.map((c) => [{ value: titulo }, { value: c.nombre }, plata(c.total), plata(c.anterior)]),
+        [negrita(`Total de ${titulo.toLowerCase()}s`), null, plata(total, true), plata(suma(filas), true)],
+      ];
+      await writeExcelFile([
+        {
+          sheet: 'Por cuenta',
+          data: [
+            [negrita(`Ingresos y egresos por cuenta · ${MESES[mesElegido].toLowerCase()} de ${anio}`)],
+            [negrita('Tipo'), negrita('Cuenta'), negrita('Mes'), negrita('Mes anterior')],
+            ...bloque('Ingreso', deTipo('ingreso'), datos.totales.ingresos),
+            ...bloque('Egreso', deTipo('egreso'), datos.totales.egresos),
+            [negrita('Resultado del mes'), null, plata(datos.totales.resultado, true), plata(suma(deTipo('ingreso')) - suma(deTipo('egreso')), true)],
+          ],
+          columns: [{ width: 28 }, { width: 34 }, { width: 18 }, { width: 18 }],
+        },
+        {
+          sheet: 'Por centro',
+          data: [
+            [negrita('Centro'), negrita('Ingresos'), negrita('Egresos'), negrita('Resultado')],
+            ...datos.centros.map((c) => [{ value: c.nombre }, plata(c.ingresos), plata(c.egresos), plata(c.resultado)]),
+          ],
+          columns: [{ width: 34 }, { width: 18 }, { width: 18 }, { width: 18 }],
+        },
+      ], { worker: false }).toFile(`reporte-por-cuenta-${anio}-${String(mesElegido).padStart(2, '0')}.xlsx`);
+    } catch (err) {
+      useToastStore.getState().error('No se pudo armar la planilla', getErrorMessage(err, 'Probá de nuevo.'));
+    }
+  };
 
   useEffect(() => {
     api.get('/tesoreria/reporte', { params: { anio, mes: mes || ahora.getMonth() + 1 } })
@@ -571,6 +612,7 @@ function ReporteTab({ version }: { version: number }) {
       <div className="bg-card border border-card rounded-xl p-4 mb-4 flex flex-col sm:flex-row sm:items-end gap-3">
         <div className="sm:w-72"><label className={LABEL}>Mes</label><SelectorPeriodo mes={mes} anio={anio} onMes={setMes} onAnio={setAnio} /></div>
         <p className="text-xs text-muted sm:ml-auto">Ingresos y egresos por cuenta, y el resultado de cada centro.</p>
+        {puedeExportar && <button onClick={descargar} disabled={!datos} className={`${BTN_SECUNDARIO} disabled:opacity-50`}><Download size={16} /> Excel</button>}
       </div>
 
       {error ? (
