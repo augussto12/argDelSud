@@ -678,7 +678,7 @@ model Caja {
   nombre              String       @unique @db.VarChar(60)
   tipo                String       @default("efectivo") @db.VarChar(20)
   saldo_inicial       Decimal      @default(0) @db.Decimal(12, 2)
-  fecha_saldo_inicial DateTime     @default(dbgenerated("CURRENT_DATE")) @db.Date
+  fecha_saldo_inicial DateTime     @default(dbgenerated("((now() AT TIME ZONE 'America/Argentina/Buenos_Aires'::text))::date")) @db.Date
   activo              Boolean      @default(true)
   creado_at           DateTime     @default(now()) @db.Timestamp(6)
   movimientos         Movimiento[] @relation("caja")

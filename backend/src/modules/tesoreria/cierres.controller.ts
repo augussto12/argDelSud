@@ -44,7 +44,13 @@ export const getCierres = async (_req: AuthRequest, res: Response): Promise<void
 
         const vigentes = cierres.filter((c) => c.activo);
         const ultimo: Periodo | null = vigentes[0] ? { anio: vigentes[0].anio, mes: vigentes[0].mes } : null;
-        const primerMes: Periodo | null = primero ? { anio: primero.fecha.getUTCFullYear(), mes: primero.fecha.getUTCMonth() + 1 } : null;
+        // Desde dónde hay algo para cerrar: el primer movimiento, o un mes que ya se cerró alguna vez
+        // (y se reabrió), lo que venga antes
+        const conMovimientos: Periodo | null = primero ? { anio: primero.fecha.getUTCFullYear(), mes: primero.fecha.getUTCMonth() + 1 } : null;
+        const primerCierre = cierres.reduce<Periodo | null>((min, c) => (!min || orden(c) < orden(min) ? { anio: c.anio, mes: c.mes } : min), null);
+        const primerMes: Periodo | null = conMovimientos && primerCierre
+            ? (orden(primerCierre) < orden(conMovimientos) ? primerCierre : conMovimientos)
+            : conMovimientos ?? primerCierre;
         const proximo = proximoACerrar(ultimo, actual, primerMes);
 
         const total = (p: Periodo, tipo: string) => porMes.find((f) => f.anio === p.anio && f.mes === p.mes && f.tipo === tipo)?.total ?? "0";
@@ -52,9 +58,8 @@ export const getCierres = async (_req: AuthRequest, res: Response): Promise<void
         const meses = [];
         for (let n = orden(actual); n >= orden(desde); n--) {
             const p = periodoDe(n);
-            // Antes del primer movimiento no hay nada que mostrar, salvo un mes que se cerró o se reabrió
-            const conCierre = cierres.some((c) => c.anio === p.anio && c.mes === p.mes);
-            if (n !== orden(actual) && !conCierre && (!primerMes || n < orden(primerMes))) continue;
+            // Antes del primer movimiento (o del primer cierre) no hay nada que mostrar
+            if (n !== orden(actual) && (!primerMes || n < orden(primerMes))) continue;
             const cierre = vigentes.find((c) => c.anio === p.anio && c.mes === p.mes) ?? null;
             const cerrado = Boolean(ultimo && n <= orden(ultimo));
             // Si se reabrió, se muestra quién y por qué

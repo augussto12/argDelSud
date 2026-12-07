@@ -990,7 +990,7 @@ check('un descuento con dos destinos se rechaza', r.status === 400, `status ${r.
 r = await call('POST', '/descuentos', { tipo_descuento_id: tipoBeca.id, inscripcion_id: inscH2.id, porcentaje: 20, motivo: 'x', fecha_inicio: `${anio}-01-01` });
 check('un descuento sin fecha de fin se rechaza', r.status === 400, `status ${r.status}`);
 
-const en10dias = new Date(Date.now() + 10 * 86400000).toISOString().slice(0, 10);
+const en10dias = new Date(Date.UTC(anio, mes - 1, now.getDate() + 10)).toISOString().slice(0, 10);
 r = await call('POST', '/descuentos', { tipo_descuento_id: tipoBeca.id, inscripcion_id: inscH2.id, monto_fijo: 9000, motivo: 'acuerdo probe', fecha_inicio: `${anio}-01-01`, fecha_fin: en10dias, aplicar_cuota_actual: true });
 const becaFija = r.json.data;
 cH2 = (await cuotasDe(h2.id))[0];

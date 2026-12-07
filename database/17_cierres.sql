@@ -78,7 +78,7 @@ CREATE TRIGGER trg_movimientos_mes_abierto
 CREATE TABLE IF NOT EXISTS cierres_caja (
     id               SERIAL PRIMARY KEY,
     caja_id          INTEGER NOT NULL REFERENCES cajas (id),
-    fecha            DATE NOT NULL DEFAULT CURRENT_DATE,
+    fecha            DATE NOT NULL DEFAULT (NOW() AT TIME ZONE 'America/Argentina/Buenos_Aires')::date,
     saldo_sistema    NUMERIC(12, 2) NOT NULL,   -- lo que debería haber según los movimientos
     saldo_contado    NUMERIC(12, 2) NOT NULL,   -- lo que se contó
     diferencia       NUMERIC(12, 2) NOT NULL,   -- contado − sistema: positivo sobra, negativo falta

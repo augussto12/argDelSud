@@ -30,7 +30,8 @@ CREATE TABLE IF NOT EXISTS cajas (
     tipo                VARCHAR(20) NOT NULL DEFAULT 'efectivo' CHECK (tipo IN ('efectivo', 'banco', 'billetera')),
     -- El saldo de una caja = saldo inicial + movimientos desde esta fecha
     saldo_inicial       NUMERIC(12, 2) NOT NULL DEFAULT 0,
-    fecha_saldo_inicial DATE NOT NULL DEFAULT CURRENT_DATE,
+    -- "Hoy" es el día de Argentina: el servidor corre en UTC y después de las 21 ya está en mañana
+    fecha_saldo_inicial DATE NOT NULL DEFAULT (NOW() AT TIME ZONE 'America/Argentina/Buenos_Aires')::date,
     activo              BOOLEAN NOT NULL DEFAULT TRUE,
     creado_at           TIMESTAMP(6) NOT NULL DEFAULT NOW()
 );
@@ -110,6 +111,9 @@ DROP TRIGGER IF EXISTS trg_movimientos_inmutables ON movimientos;
 CREATE TRIGGER trg_movimientos_inmutables
     BEFORE UPDATE OR DELETE ON movimientos
     FOR EACH ROW EXECUTE FUNCTION movimientos_inmutables();
+
+-- Si la tabla ya existía con la fecha del servidor (UTC) como valor por defecto, se corrige
+ALTER TABLE cajas ALTER COLUMN fecha_saldo_inicial SET DEFAULT (NOW() AT TIME ZONE 'America/Argentina/Buenos_Aires')::date;
 
 -- ─── Datos iniciales (el club los cambia desde la pantalla) ──
 INSERT INTO cajas (nombre, tipo) VALUES ('Efectivo', 'efectivo'), ('Banco', 'banco')
