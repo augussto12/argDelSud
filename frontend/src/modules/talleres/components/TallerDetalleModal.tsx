@@ -53,7 +53,7 @@ export default function TallerDetalleModal({ taller, esAdmin, onClose, onInscrib
             <div key={insc.alumno.id} className="flex items-center justify-between gap-3 bg-surface rounded-lg px-4 py-2.5">
               <div className="min-w-0">
                 <span className="text-sm font-medium text-heading">{insc.alumno.apellido}, {insc.alumno.nombre}</span>
-                <span className="text-xs text-muted ml-2 whitespace-nowrap">DNI {insc.alumno.dni}</span>
+                <span className="text-xs text-muted ml-2 whitespace-nowrap">{insc.alumno.dni ? `DNI ${insc.alumno.dni}` : 'Sin documento'}</span>
               </div>
               {esAdmin && (
                 <button onClick={() => onDesinscribir(taller.id, insc.alumno)}

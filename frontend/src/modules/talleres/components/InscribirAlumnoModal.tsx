@@ -51,7 +51,7 @@ export default function InscribirAlumnoModal({ taller, alumnos, alumnoSearch, se
                 className={`w-full flex items-center justify-between gap-3 px-4 py-2.5 rounded-lg transition-colors text-left ${inscripto ? 'opacity-60' : 'hover-surface cursor-pointer'}`}>
                 <div className="min-w-0">
                   <span className="text-sm font-medium text-heading">{a.apellido}, {a.nombre}</span>
-                  <span className="text-xs text-muted ml-2 whitespace-nowrap">DNI {a.dni}</span>
+                  <span className="text-xs text-muted ml-2 whitespace-nowrap">{a.dni ? `DNI ${a.dni}` : 'Sin documento'}</span>
                 </div>
                 {inscripto
                   ? <span className="inline-flex items-center gap-1 text-xs font-semibold text-success-600 shrink-0"><Check size={14} /> Inscripto</span>

@@ -241,7 +241,7 @@ export default function CuotasTab({
                     <tr key={c.id} className="border-b border-card hover-row transition-colors">
                       <td className="px-4 py-3 font-medium text-heading whitespace-nowrap">
                         {c.alumno.apellido}, {c.alumno.nombre}
-                        <span className="block text-xs text-muted font-normal">DNI {c.alumno.dni}</span>
+                        <span className="block text-xs text-muted font-normal">{c.alumno.dni ? `DNI ${c.alumno.dni}` : 'Sin documento'}</span>
                       </td>
                       <td className="px-4 py-3 text-body">
                         <span className="whitespace-nowrap">{c.descripcion}</span>

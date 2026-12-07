@@ -39,7 +39,7 @@ export default function CuentaAlumnoTab({
           <div className="flex items-center gap-2 py-2.5 px-3 rounded-lg border border-accent-300 bg-accent-50 text-accent-700 text-sm font-semibold">
             <User className="w-4 h-4 shrink-0" />
             <span className="flex-1 min-w-0 truncate">
-              {cuentaData.alumno.apellido}, {cuentaData.alumno.nombre} · DNI {cuentaData.alumno.dni}
+              {cuentaData.alumno.apellido}, {cuentaData.alumno.nombre} · {cuentaData.alumno.dni ? `DNI ${cuentaData.alumno.dni}` : 'sin documento'}
               {cuentaData.alumno.activo === false && ' · Inactivo'}
             </span>
             <button type="button" onClick={onClearAlumno} aria-label="Elegir otro alumno" title="Elegir otro alumno"
@@ -58,7 +58,7 @@ export default function CuentaAlumnoTab({
                 {alumnosResults.map(a => (
                   <button key={a.id} type="button" onClick={() => onSelectAlumno(a.id)}
                     className="w-full text-left px-3 py-2.5 text-sm border-b border-card last:border-b-0 hover-surface text-body cursor-pointer">
-                    {a.apellido}, {a.nombre} <span className="text-muted">· DNI {a.dni}</span>
+                    {a.apellido}, {a.nombre} <span className="text-muted">· {a.dni ? `DNI ${a.dni}` : 'sin documento'}</span>
                     {a.activo === false && <span className="ml-2 px-1.5 py-0.5 rounded text-[10px] font-semibold chip">Inactivo</span>}
                   </button>
                 ))}
