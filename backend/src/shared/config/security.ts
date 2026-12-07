@@ -30,6 +30,10 @@ export function configureSecurity(app: Express) {
     app.use("/api/auth/login", loginLimiter);
     // El segundo paso (código de la app) tiene el mismo límite: tampoco se puede probar sin fin
     app.use("/api/auth/2fa/verificar", loginLimiter);
+    // Y los pedidos que vuelven a pedir la contraseña con la sesión abierta
+    app.use("/api/auth/cambiar-password", loginLimiter);
+    app.use("/api/auth/2fa/desactivar", loginLimiter);
+    app.use("/api/auth/2fa/codigos", loginLimiter);
 
     // NOTA: XSS sanitizer custom removido.
     // Razón: Zod valida inputs en el backend, React escapa outputs en el frontend.

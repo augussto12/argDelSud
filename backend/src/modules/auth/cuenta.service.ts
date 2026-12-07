@@ -59,16 +59,17 @@ export const mensajeDeBloqueo = (minutos: number): string =>
  */
 export async function registrarFallo(req: AuthRequest, cuenta: Cuenta, motivo: string): Promise<number> {
     // Si el bloqueo anterior ya venció, la cuenta arranca de cero
-    const base = cuenta.bloqueado_hasta && cuenta.bloqueado_hasta.getTime() <= Date.now() ? 0 : cuenta.intentos_fallidos;
-    const intentos = base + 1;
-    const bloquea = intentos >= MAX_INTENTOS;
-    await prisma.usuario.update({
+    const vencido = Boolean(cuenta.bloqueado_hasta && cuenta.bloqueado_hasta.getTime() <= Date.now());
+    // La cuenta la lleva la base (increment): varios intentos a la vez no pisan uno al otro
+    const { intentos_fallidos: intentos } = await prisma.usuario.update({
         where: { id: cuenta.id },
-        data: {
-            intentos_fallidos: intentos,
-            bloqueado_hasta: bloquea ? new Date(Date.now() + MINUTOS_DE_BLOQUEO * 60_000) : null,
-        },
+        data: vencido ? { intentos_fallidos: 1, bloqueado_hasta: null } : { intentos_fallidos: { increment: 1 } },
+        select: { intentos_fallidos: true },
     });
+    const bloquea = intentos >= MAX_INTENTOS;
+    if (bloquea) {
+        await prisma.usuario.update({ where: { id: cuenta.id }, data: { bloqueado_hasta: new Date(Date.now() + MINUTOS_DE_BLOQUEO * 60_000) } });
+    }
     await auditLog({ req, accion: "login_fallido", entidad: "usuario", entidad_id: cuenta.id, detalle: { email: cuenta.email, motivo, intento: intentos } });
     if (bloquea) {
         await auditLog({ req, accion: "cuenta_bloqueada", entidad: "usuario", entidad_id: cuenta.id, detalle: { email: cuenta.email, minutos: MINUTOS_DE_BLOQUEO } });

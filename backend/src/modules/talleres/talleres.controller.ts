@@ -154,7 +154,8 @@ export const getTallerById = async (req: AuthRequest, res: Response): Promise<vo
         const taller = await prisma.taller.findFirst({
             where: { id, ...filtroTalleres(req) },
             include: {
-                profesor: true,
+                // El documento, el teléfono y el mail del profesor son de quien ve al personal
+                profesor: req.user!.permisos.has("personal.ver") ? true : { select: { id: true, nombre: true, apellido: true } },
                 tallerDias: DIAS_VIGENTES,
                 ...ESTRUCTURA,
                 inscripciones: {

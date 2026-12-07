@@ -14,6 +14,8 @@ import {
 } from "./cuenta.service";
 
 const CREDENCIALES_INCORRECTAS = "Email o contraseña incorrectos.";
+// Con un email que no existe se compara igual contra esto: así no se nota en el tiempo de respuesta
+const HASH_DE_RELLENO = bcrypt.hashSync("no-es-la-clave-de-nadie", config.bcrypt.saltRounds);
 
 /**
  * Responde a un intento fallido: el mensaje de siempre o, si con ese intento se bloqueó, el de bloqueo.
@@ -34,6 +36,7 @@ export const login = async (req: AuthRequest, res: Response): Promise<void> => {
 
         const cuenta = await buscarCuentaPorEmail(email);
         if (!cuenta || !cuenta.activo) {
+            await bcrypt.compare(String(password), HASH_DE_RELLENO);
             // No se dice si el email existe. El intento queda anotado igual.
             await auditLog({ req, accion: "login_fallido", entidad: "usuario", detalle: { email, motivo: cuenta ? "usuario desactivado" : "email desconocido" } });
             res.status(401).json({ ok: false, message: CREDENCIALES_INCORRECTAS });
@@ -126,6 +129,12 @@ async function miCuenta(req: AuthRequest): Promise<Cuenta> {
 
 /** Pide la contraseña para una acción delicada. Un error cuenta como intento fallido. */
 async function exigirPassword(req: AuthRequest, res: Response, cuenta: Cuenta, password: string): Promise<boolean> {
+    // Con la cuenta bloqueada tampoco se prueba la contraseña desde adentro de una sesión
+    const bloqueo = minutosDeBloqueo(cuenta);
+    if (bloqueo > 0) {
+        res.status(429).json({ ok: false, codigo: "cuenta_bloqueada", message: mensajeDeBloqueo(bloqueo) });
+        return false;
+    }
     if (await bcrypt.compare(password, cuenta.password)) return true;
     await responderFallo(req, res, cuenta, "contraseña incorrecta en mi cuenta", "La contraseña actual no es correcta.", 400);
     return false;
@@ -209,6 +218,16 @@ export const activar2fa = async (req: AuthRequest, res: Response): Promise<void>
         res.json({ ok: true, data: { codigos }, user: usuarioParaElFrontend({ ...cuenta, totp_activo: true }), message: "Verificación en dos pasos activada." });
     } catch (err) {
         handleError(res, err, "Error activando los dos pasos");
+    }
+};
+
+/** Cerrar sesión de verdad: las sesiones abiertas hasta ahora dejan de valer, en todos los dispositivos. */
+export const cerrarSesion = async (req: AuthRequest, res: Response): Promise<void> => {
+    try {
+        if (req.user) await prisma.usuario.update({ where: { id: req.user.id }, data: { sesiones_desde: new Date() } });
+        res.json({ ok: true, message: "Sesión cerrada." });
+    } catch (err) {
+        handleError(res, err, "Error cerrando la sesión");
     }
 };
 

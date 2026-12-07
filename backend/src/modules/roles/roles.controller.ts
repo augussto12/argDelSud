@@ -59,6 +59,19 @@ function presentar(rol: RolLeido) {
     };
 }
 
+/**
+ * Lo único que el servidor sabe acotar a «solo sus grupos»: ver a sus alumnos y sus actividades y
+ * tomar asistencia. Con cualquier otro permiso, ese rol vería o tocaría datos de todo el club.
+ */
+const PERMISOS_ACOTABLES: readonly string[] = ["socios.ver", "actividades.ver", "asistencia.ver", "asistencia.tomar"];
+
+function exigirPermisosAcotables(alcance: string, permisos: readonly string[]): void {
+    if (alcance !== "asignados") return;
+    if (permisos.some((p) => !PERMISOS_ACOTABLES.includes(p))) {
+        throw new HttpError(400, "Un rol que ve solo sus grupos puede tener únicamente ver alumnos, ver actividades y asistencia. Para darle otros permisos tiene que ver todo el club.");
+    }
+}
+
 /** Valida la lista que llega del panel y la deja lista para guardar. */
 function prepararPermisos(req: AuthRequest, lista: string[]): Permiso[] {
     const desconocido = lista.find((p) => !esPermiso(p));
@@ -120,6 +133,7 @@ export const crearRol = async (req: AuthRequest, res: Response): Promise<void> =
     try {
         const { nombre, descripcion, alcance } = req.body;
         const permisos = prepararPermisos(req, req.body.permisos);
+        exigirPermisosAcotables(alcance, permisos);
         await verificarNombreLibre(nombre);
 
         const rol = await prisma.$transaction(async (tx) => {
@@ -152,6 +166,7 @@ export const editarRol = async (req: AuthRequest, res: Response): Promise<void> 
             // De un rol del sistema lo único que se decide es si exige los dos pasos (pensado para superadmin)
             const soloDosPasos = exige2fa !== undefined && Object.keys(req.body).every((k) => k === "exige_2fa" || req.body[k] === undefined);
             if (!soloDosPasos) throw new HttpError(400, "Este rol es del sistema y no se modifica.");
+            if (req.user?.rol !== ROL_SUPERADMIN) throw new HttpError(403, "Solo la administración general decide si un rol del sistema exige los dos pasos.");
             const rol = await prisma.rol.update({ where: { id }, data: { exige_2fa: exige2fa }, select: SELECT_ROL });
             await auditLog({ req, accion: "editar", entidad: "rol", entidad_id: id, detalle: { nombre: rol.nombre, exige_2fa: exige2fa } });
             res.json({ ok: true, data: presentar(rol) });
@@ -175,6 +190,7 @@ export const editarRol = async (req: AuthRequest, res: Response): Promise<void> 
         }
 
         const permisos = req.body.permisos !== undefined ? prepararPermisos(req, req.body.permisos) : undefined;
+        exigirPermisosAcotables(cambiaAlcance ? alcance : actual.alcance, permisos ?? actual.permisos.map((p) => p.permiso));
 
         // Nadie se deja a sí mismo sin poder volver a esta pantalla
         const esMiRol = req.user?.rol === actual.nombre;

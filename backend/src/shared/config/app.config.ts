@@ -32,9 +32,9 @@ export const config = {
     },
 
     cors: {
+        // En producción la pantalla y la API salen por la misma dirección: localhost solo para desarrollo
         origins: [
-            "http://localhost:5173",
-            "http://localhost:5174",
+            ...(env.NODE_ENV === "production" ? [] : ["http://localhost:5173", "http://localhost:5174"]),
             env.FRONTEND_URL,
         ].filter(Boolean) as string[],
     },

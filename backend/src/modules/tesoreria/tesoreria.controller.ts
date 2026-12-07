@@ -443,6 +443,8 @@ export const exportarMovimientos = async (req: AuthRequest, res: Response): Prom
             const s = v === null || v === undefined ? "" : String(v);
             return /[";\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
         };
+        // Un texto que empieza con = + - @ lo toma Excel como fórmula: se le antepone un apóstrofo
+        const texto = (v: string | null | undefined) => (v && /^[=+\-@\t\r]/.test(v) ? `'${v}` : v);
         const dia = (d: Date) => d.toISOString().substring(0, 10).split("-").reverse().join("/");
         // Coma decimal: así Excel en español lo toma como número
         const plata = (d: Decimal) => d.toFixed(2).replace(".", ",");
@@ -450,11 +452,11 @@ export const exportarMovimientos = async (req: AuthRequest, res: Response): Prom
         const filas = [
             ["Fecha", "Tipo", "Cuenta", "Caja", "Caja destino", "Centro", "Monto", "Descripción", "Comprobante", "Número", "Origen", "Estado", "Cargado por"],
             ...movimientos.map((m) => [
-                dia(m.fecha), m.tipo, m.cuenta?.nombre, m.caja.nombre, m.cajaDestino?.nombre, m.centro?.nombre, plata(m.monto),
-                m.descripcion, m.comprobante_tipo?.replace("_", " "), m.comprobante_numero,
+                dia(m.fecha), m.tipo, texto(m.cuenta?.nombre), texto(m.caja.nombre), texto(m.cajaDestino?.nombre), texto(m.centro?.nombre), plata(m.monto),
+                texto(m.descripcion), m.comprobante_tipo?.replace("_", " "), texto(m.comprobante_numero),
                 m.origen === "cuota" ? "cobro de cuota" : m.origen === "contramovimiento" ? "anulación"
                     : m.origen === "saldo_a_favor" ? "pago a cuenta" : m.origen === "reclasificacion" ? "saldo a favor aplicado" : "manual",
-                m.revertidoPor ? "anulado" : "", m.registrado_por?.nombre,
+                m.revertidoPor ? "anulado" : "", texto(m.registrado_por?.nombre),
             ]),
         ];
         const csv = "﻿" + filas.map((f) => f.map(celda).join(";")).join("\r\n");

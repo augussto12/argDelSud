@@ -284,6 +284,7 @@ async function main() {
         const INMUTABLES: [string, string][] = [
             ["movimientos", "trg_movimientos_inmutables"], ["pagos", "trg_pagos_inmutables"],
             ["recibos", "trg_recibos_inmutables"], ["recibo_medios", "trg_recibo_medios_inmutables"],
+            ["audit_logs", "trg_audit_logs_inmutables"],
         ];
         const candados = (accion: "DISABLE" | "ENABLE") =>
             INMUTABLES.map(([tabla, trigger]) => prisma.$executeRawUnsafe(`ALTER TABLE argentinos_del_sud.${tabla} ${accion} TRIGGER ${trigger}`));

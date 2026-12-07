@@ -19,6 +19,7 @@ export const PERMISOS = [
   'tablero.ver',
   'metricas.ver',
   'usuarios.ver', 'usuarios.gestionar', 'roles.gestionar',
+  'datos.exportar',
   'auditoria.ver',
 ] as const;
 

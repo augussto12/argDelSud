@@ -32,6 +32,8 @@ SELECT format('REVOKE CREATE ON SCHEMA argentinos_del_sud FROM %I', :'usuario') 
 SELECT format('GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA argentinos_del_sud TO %I', :'usuario') \gexec
 SELECT format('GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA argentinos_del_sud TO %I', :'usuario') \gexec
 SELECT format('GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA argentinos_del_sud TO %I', :'usuario') \gexec
+-- La auditoría es de solo agregado: ni siquiera se puede modificar un registro
+SELECT format('REVOKE UPDATE ON argentinos_del_sud.audit_logs FROM %I', :'usuario') \gexec
 
 -- Las tablas que se creen más adelante (con los scripts de database/) nacen con lo mismo
 SELECT format('ALTER DEFAULT PRIVILEGES IN SCHEMA argentinos_del_sud GRANT SELECT, INSERT, UPDATE ON TABLES TO %I', :'usuario') \gexec

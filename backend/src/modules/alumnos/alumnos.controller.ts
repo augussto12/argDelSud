@@ -73,11 +73,14 @@ export const getAlumnoById = async (req: AuthRequest, res: Response): Promise<vo
                     : {
                         include: {
                             taller: true,
-                            cuotas: { orderBy: [{ anio: "desc" }, { mes: "desc" }], take: 12 },
-                            descuentos: {
-                                where: { activo: true },
-                                select: { id: true, porcentaje: true, monto_fijo: true, motivo: true, fecha_inicio: true, fecha_fin: true, tipo: { select: { nombre: true } } },
-                            },
+                            // Las cuotas y las becas son de quien tiene esos permisos, no de cualquiera que ve alumnos
+                            ...(req.user!.permisos.has("cuotas.ver") ? { cuotas: { orderBy: [{ anio: "desc" as const }, { mes: "desc" as const }], take: 12 } } : {}),
+                            ...(req.user!.permisos.has("descuentos.ver") ? {
+                                descuentos: {
+                                    where: { activo: true },
+                                    select: { id: true, porcentaje: true, monto_fijo: true, motivo: true, fecha_inicio: true, fecha_fin: true, tipo: { select: { nombre: true } } },
+                                },
+                            } : {}),
                         },
                     },
             },

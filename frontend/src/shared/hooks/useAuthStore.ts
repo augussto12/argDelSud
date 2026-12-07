@@ -100,6 +100,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   logout: () => {
+    // Se le avisa al servidor: así el acceso deja de valer aunque alguien lo haya copiado.
+    // El encabezado va a mano porque el token se borra antes de que salga el pedido.
+    const token = localStorage.getItem('token');
+    if (token) api.post('/auth/logout', {}, { headers: { Authorization: `Bearer ${token}` } }).catch(() => {});
     localStorage.removeItem('token');
     set({ user: null, token: null, estado: 'lista', error: null, aviso: null, desafio: null });
   },

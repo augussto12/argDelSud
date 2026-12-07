@@ -120,18 +120,25 @@ export const anularCuota = async (req: AuthRequest, res: Response): Promise<void
     try {
         const id = parseId(req.params.id);
 
-        const cuota = await prisma.cuota.findUnique({ where: { id }, include: { _count: { select: { pagos: { where: PAGO_VIGENTE } } } } });
-        if (!cuota) throw new HttpError(404, "Cuota no encontrada.");
-        if (cuota.estado === "anulada") throw new HttpError(400, "La cuota ya está anulada.");
-        if (cuota.estado === "pagada") throw new HttpError(400, "No se puede anular una cuota ya pagada.");
-        if (cuota._count.pagos > 0) {
-            // Si no, quedaría plata cobrada colgando de una cuota anulada y los totales no cerrarían
-            throw new HttpError(400, "La cuota tiene pagos registrados. Anulá los pagos antes de anular la cuota.");
-        }
+        const { cuota, updated } = await prisma.$transaction(async (tx) => {
+            // El mismo candado que toma un cobro: si alguien la está cobrando en este momento, se espera
+            // a que termine y recién ahí se mira si todavía se puede anular
+            const dueno = await tx.cuota.findUnique({ where: { id }, select: { alumno: { select: { familia_id: true } } } });
+            if (!dueno) throw new HttpError(404, "Cuota no encontrada.");
+            if (dueno.alumno.familia_id !== null) {
+                await tx.$queryRaw`SELECT id FROM argentinos_del_sud.familias WHERE id = ${dueno.alumno.familia_id} FOR UPDATE`;
+            }
 
-        const updated = await prisma.cuota.update({
-            where: { id },
-            data: { estado: "anulada" },
+            const cuota = await tx.cuota.findUnique({ where: { id }, include: { _count: { select: { pagos: { where: PAGO_VIGENTE } } } } });
+            if (!cuota) throw new HttpError(404, "Cuota no encontrada.");
+            if (cuota.estado === "anulada") throw new HttpError(400, "La cuota ya está anulada.");
+            if (cuota.estado === "pagada") throw new HttpError(400, "No se puede anular una cuota ya pagada.");
+            if (cuota._count.pagos > 0) {
+                // Si no, quedaría plata cobrada colgando de una cuota anulada y los totales no cerrarían
+                throw new HttpError(400, "La cuota tiene pagos registrados. Anulá los pagos antes de anular la cuota.");
+            }
+            const updated = await tx.cuota.update({ where: { id }, data: { estado: "anulada" } });
+            return { cuota, updated };
         });
 
         await auditLog({ req, accion: 'anular_cuota', entidad: 'cuota', entidad_id: id, detalle: { estado_anterior: cuota.estado } });

@@ -28,6 +28,7 @@ database/
 ├── 18_verificacion.sql ← Transferencias «a verificar» hasta que tesorería las confirma contra el banco
 ├── 19_compromisos.sql  ← Compromisos a pagar (puntuales o mensuales), que alimentan la proyección a 30 días
 ├── 20_importacion.sql  ← Socios sin documento cargado (para importar las planillas del club)
+├── 21_resguardos.sql   ← Cerrar sesión de verdad, auditoría que no se toca y pagos anulados que no se reactivan
 └── 99_drop_all.sql     ← ⚠️ Elimina todo (solo en dev)
 ```
 
@@ -54,6 +55,7 @@ psql -U user -d mydb -f database/17_cierres.sql
 psql -U user -d mydb -f database/18_verificacion.sql
 psql -U user -d mydb -f database/19_compromisos.sql
 psql -U user -d mydb -f database/20_importacion.sql
+psql -U user -d mydb -f database/21_resguardos.sql
 ```
 
 El **09** va después del seed: les carga los permisos a los roles que el seed crea. Del **10** al **20** van en ese orden, cada uno después del anterior.
@@ -79,12 +81,21 @@ psql -U user -d mydb -f database/17_cierres.sql
 psql -U user -d mydb -f database/18_verificacion.sql
 psql -U user -d mydb -f database/19_compromisos.sql
 psql -U user -d mydb -f database/20_importacion.sql
+psql -U user -d mydb -f database/21_resguardos.sql
 ```
 
 Todos se pueden correr más de una vez y ninguno borra nada. Se corren con el usuario dueño de las tablas (`postgres`),
 en este orden, **antes** de subir el backend nuevo.
 
-- **06**, **08**, **09** y del **10** al **19** son obligatorios: sin ellos el backend no arranca (y dice cuál falta).
+- **06**, **08**, **09**, del **10** al **19** y el **21** son obligatorios: sin ellos el backend no arranca (y dice cuál falta).
+- **21** suma tres resguardos que salieron de la revisión de seguridad. Cada usuario guarda desde cuándo valen sus
+  sesiones: «Cerrar sesión» corta el acceso en el servidor (no solo en ese navegador), y lo mismo pasa cuando un
+  administrador le reinicia los dos pasos a alguien. La base rechaza modificar o borrar un registro de auditoría, y
+  rechaza volver a activar un pago anulado.
+- **El usuario con el que entra el sistema** no tiene que ser `postgres` ni el dueño de las tablas. Se crea con
+  `infra/usuario_de_la_aplicacion.sql`: puede leer, cargar y modificar, pero no borrar ni cambiar la estructura, y en
+  la auditoría solo agrega. Toda la batería de pruebas pasa conectada con ese usuario. Los scripts de esta carpeta se
+  siguen corriendo como `postgres`.
 - **20** permite que un socio exista sin documento. Lo necesita la pantalla **Importar**, que carga socios, familias,
   inscripciones y deuda anterior desde una planilla de Excel: muestra primero qué va a pasar, importa las filas sin
   errores y se puede repetir sin duplicar a nadie (reconoce a cada socio por su documento, o por nombre y fecha de

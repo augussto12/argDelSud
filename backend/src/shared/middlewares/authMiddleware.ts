@@ -96,7 +96,7 @@ export const authenticateToken = async (req: AuthRequest, res: Response, next: N
             where: { id: decoded.id },
             select: {
                 id: true, email: true, activo: true, profesor_id: true,
-                debe_cambiar_password: true, password_cambiada_at: true, totp_activo: true,
+                debe_cambiar_password: true, password_cambiada_at: true, sesiones_desde: true, totp_activo: true,
                 rol: { select: { ...SELECT_ACCESO_ROL, exige_2fa: true } },
             },
         });
@@ -110,6 +110,12 @@ export const authenticateToken = async (req: AuthRequest, res: Response, next: N
         // antes dejan de valer. El segundo de margen es porque el token guarda la hora sin milisegundos.
         if (usuario.password_cambiada_at && decoded.iat !== undefined && decoded.iat * 1000 < usuario.password_cambiada_at.getTime() - 1000) {
             res.status(401).json({ ok: false, message: "Tu sesión venció porque se cambió la contraseña. Volvé a iniciar sesión." });
+            return;
+        }
+
+        // Lo mismo al cerrar sesión, o cuando un administrador reinicia los dos pasos
+        if (usuario.sesiones_desde && decoded.iat !== undefined && decoded.iat * 1000 < usuario.sesiones_desde.getTime() - 1000) {
+            res.status(401).json({ ok: false, message: "Tu sesión se cerró. Volvé a iniciar sesión." });
             return;
         }
 

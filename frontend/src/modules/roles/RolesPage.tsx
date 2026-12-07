@@ -32,6 +32,9 @@ interface Rol {
 }
 
 interface Form { nombre: string; descripcion: string; alcance: 'todo' | 'asignados'; permisos: string[]; exige_2fa: boolean }
+
+/** Lo único que se le puede dar a un rol que ve solo sus grupos: el resto es de todo el club (lo exige el servidor). */
+const PERMISOS_DE_SUS_GRUPOS = ['socios.ver', 'actividades.ver', 'asistencia.ver', 'asistencia.tomar'];
 const FORM_VACIO: Form = { nombre: '', descripcion: '', alcance: 'todo', permisos: [], exige_2fa: false };
 
 const LABEL = 'block text-xs font-bold text-muted uppercase tracking-wider mb-1.5';
@@ -285,7 +288,7 @@ export default function RolesPage() {
                   ['asignados', 'Solo sus grupos', 'Los talleres que tiene asignados y los alumnos inscriptos en ellos.'],
                 ] as const).map(([valor, titulo, detalle]) => (
                   <button key={valor} type="button" disabled={soloLectura || esDeBase}
-                    onClick={() => setForm({ ...form, alcance: valor })}
+                    onClick={() => setForm({ ...form, alcance: valor, permisos: valor === 'asignados' ? form.permisos.filter((p) => PERMISOS_DE_SUS_GRUPOS.includes(p)) : form.permisos })}
                     className={`text-left rounded-lg border p-3 transition-colors ${form.alcance === valor ? 'border-accent-400 bg-accent-500/10' : 'border-card'} ${soloLectura || esDeBase ? 'opacity-70 cursor-default' : 'cursor-pointer hover-surface'}`}>
                     <span className="flex items-center gap-2 text-sm font-semibold text-heading">
                       <span className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${form.alcance === valor ? 'border-accent-500 bg-accent-500 text-white' : 'border-input'}`}>
@@ -317,6 +320,9 @@ export default function RolesPage() {
             )}
 
             <label className={LABEL}>Qué puede hacer</label>
+            {form.alcance === 'asignados' && (
+              <p className="text-xs text-muted mb-2">Un rol que ve solo sus grupos puede ver a sus alumnos y sus actividades y tomar asistencia. Lo demás es de todo el club.</p>
+            )}
             <div className="border border-card rounded-lg">
               {catalogo.map((mod) => (
                 <div key={mod.clave} className="grid grid-cols-1 md:grid-cols-[170px_1fr] gap-x-4 gap-y-2 p-3 border-b border-card last:border-b-0">
@@ -324,9 +330,11 @@ export default function RolesPage() {
                   <div className="flex flex-col gap-1.5">
                     {mod.permisos.map((p) => {
                       const tildado = form.permisos.includes(p.clave);
+                      const fueraDeAlcance = form.alcance === 'asignados' && !PERMISOS_DE_SUS_GRUPOS.includes(p.clave);
                       return (
-                        <label key={p.clave} className={`flex items-start gap-2.5 rounded-lg px-2 py-1.5 ${soloLectura ? '' : 'cursor-pointer hover-surface'}`}>
-                          <input type="checkbox" className="mt-0.5 w-4 h-4 accent-accent-500 shrink-0" checked={tildado} disabled={soloLectura}
+                        <label key={p.clave} className={`flex items-start gap-2.5 rounded-lg px-2 py-1.5 ${fueraDeAlcance ? 'opacity-40' : ''} ${soloLectura || fueraDeAlcance ? '' : 'cursor-pointer hover-surface'}`}
+                          title={fueraDeAlcance ? 'No se puede dar a un rol que ve solo sus grupos' : undefined}>
+                          <input type="checkbox" className="mt-0.5 w-4 h-4 accent-accent-500 shrink-0" checked={tildado} disabled={soloLectura || fueraDeAlcance}
                             onChange={() => alternar(p.clave)} />
                           <span className="min-w-0">
                             <span className="flex items-center gap-1.5 text-sm font-medium text-body">

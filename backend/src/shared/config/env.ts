@@ -3,7 +3,9 @@ import logger from "../utils/logger";
 
 const envSchema = z.object({
     DATABASE_URL: z.string().min(1, "DATABASE_URL es requerido"),
-    JWT_SECRET: z.string().min(32, "JWT_SECRET debe tener al menos 32 caracteres"),
+    JWT_SECRET: z.string().min(32, "JWT_SECRET debe tener al menos 32 caracteres")
+        // Los textos de los .env.example tienen más de 32 caracteres: no pueden quedar como clave
+        .refine((v) => !/^(CAMBIAR_|GENERA_)/i.test(v), "JWT_SECRET sigue con el texto de ejemplo: generá una clave al azar"),
     PORT: z.coerce.number().default(3000),
     NODE_ENV: z.enum(["development", "production"]).default("development"),
     FRONTEND_URL: z.string().default(""),

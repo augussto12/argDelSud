@@ -67,6 +67,8 @@ model Usuario {
   debe_cambiar_password Boolean   @default(false)
   // Las sesiones abiertas antes de este momento dejan de valer
   password_cambiada_at  DateTime? @db.Timestamp(6)
+  // Las sesiones abiertas antes de este momento no valen (cerrar sesión, reinicio de los dos pasos)
+  sesiones_desde        DateTime? @db.Timestamp(6)
   intentos_fallidos     Int       @default(0)
   bloqueado_hasta       DateTime? @db.Timestamp(6)
   ultimo_ingreso_at     DateTime? @db.Timestamp(6)

@@ -136,6 +136,13 @@ export const MODULOS = [
         ],
     },
     {
+        clave: "datos",
+        nombre: "Datos del club",
+        permisos: [
+            { clave: "datos.exportar", nivel: "especial", nombre: "Descargar todos los datos", descripcion: "Bajar en una planilla todo lo cargado: socios, familias, cuotas, recibos, tesorería y asistencia.", sensible: true },
+        ],
+    },
+    {
         clave: "auditoria",
         nombre: "Auditoría",
         permisos: [

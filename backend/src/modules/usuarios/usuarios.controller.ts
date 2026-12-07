@@ -133,7 +133,8 @@ export const getUsuarioById = async (req: AuthRequest, res: Response): Promise<v
         const id = parseId(req.params.id);
         const usuario = await prisma.usuario.findUnique({ where: { id }, select: SELECT_USUARIO });
 
-        if (!usuario) {
+        // Los accesos de las familias se administran en «Portal del Socio», con su propio permiso
+        if (!usuario || usuario.rol.nombre === ROL_SOCIO) {
             res.status(404).json({ ok: false, message: ERRORES.notFound });
             return;
         }
@@ -187,8 +188,9 @@ export const updateUsuario = async (req: AuthRequest, res: Response): Promise<vo
         const { desbloquear, reiniciar_2fa, ...resto } = req.body as { desbloquear?: boolean; reiniciar_2fa?: boolean } & Record<string, any>;
         const data: any = { ...resto };
 
-        const actual = await prisma.usuario.findUnique({ where: { id }, select: { id: true, rol_id: true, activo: true, email: true } });
-        if (!actual) throw new HttpError(404, ERRORES.notFound);
+        const actual = await prisma.usuario.findUnique({ where: { id }, select: { id: true, rol_id: true, activo: true, email: true, rol: { select: { nombre: true } } } });
+        // Los accesos de las familias se administran en «Portal del Socio», con su propio permiso
+        if (!actual || actual.rol.nombre === ROL_SOCIO) throw new HttpError(404, ERRORES.notFound);
         await verificarPuedeAdministrar(req, id);
 
         const cambiaRol = data.rol_id !== undefined && data.rol_id !== actual.rol_id;
@@ -197,6 +199,11 @@ export const updateUsuario = async (req: AuthRequest, res: Response): Promise<vo
 
         if (esUnoMismo && seDesactiva) throw new HttpError(400, "No podés desactivar tu propio usuario.");
         if (esUnoMismo && cambiaRol) throw new HttpError(400, "No podés cambiar tu propio rol. Pedile a otro superadmin que lo haga.");
+        // Lo propio se cambia en «Mi cuenta», que pide la contraseña actual. Desde acá, a quien encuentre
+        // una sesión abierta le alcanzaría para quedarse con la cuenta sin saber la contraseña.
+        if (esUnoMismo && (data.password || reiniciar_2fa)) {
+            throw new HttpError(400, "Tu contraseña y tu verificación en dos pasos se cambian desde «Mi cuenta», con tu contraseña actual.");
+        }
 
         if (data.email) await verificarEmailLibre(data.email, id);
         if (cambiaRol) await verificarRol(req, data.rol_id);
@@ -218,7 +225,11 @@ export const updateUsuario = async (req: AuthRequest, res: Response): Promise<vo
             data.intentos_fallidos = 0;
             data.bloqueado_hasta = null;
         }
-        if (reiniciar_2fa) await quitarDosPasos(id);
+        if (reiniciar_2fa) {
+            await quitarDosPasos(id);
+            // Si se reinician porque se perdió o robaron el teléfono, las sesiones abiertas dejan de valer
+            data.sesiones_desde = new Date();
+        }
 
         const actualizado = await prisma.usuario.update({ where: { id }, data, select: { id: true, rol: { select: { nombre: true, alcance: true } } } });
 
@@ -257,6 +268,8 @@ export const deleteUsuario = async (req: AuthRequest, res: Response): Promise<vo
         const id = parseId(req.params.id);
 
         if (req.user?.id === id) throw new HttpError(400, "No podés desactivar tu propio usuario.");
+        const objetivo = await prisma.usuario.findUnique({ where: { id }, select: { rol: { select: { nombre: true } } } });
+        if (!objetivo || objetivo.rol.nombre === ROL_SOCIO) throw new HttpError(404, ERRORES.notFound);
         await verificarPuedeAdministrar(req, id);
         await verificarQuedaOtroSuperadmin(id);
 

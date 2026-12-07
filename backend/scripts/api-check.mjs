@@ -1437,10 +1437,16 @@ r = await call('GET', '/alumnos', undefined, tkSeg);
 check('y ya puede trabajar', r.status === 200, `status ${r.status}`);
 r = await call('POST', '/auth/2fa/desactivar', { password: CLAVE_SEG }, tkSeg);
 check('si el rol los exige, no se pueden desactivar (400)', r.status === 400, `status ${r.status}`);
+// La sesión tiene que ser de más de un segundo antes: es el margen con el que se compara
+await esperar(1100);
 r = await call('PUT', `/usuarios/${usrSeg?.id}`, { reiniciar_2fa: true });
 check('si pierde el teléfono, el administrador se los reinicia', r.status === 200 && r.json.data?.totp_activo === false, `status ${r.status} totp=${r.json.data?.totp_activo}`);
 r = await call('GET', '/alumnos', undefined, tkSeg);
-check('y tiene que activarlos de nuevo (403 activar_2fa)', r.status === 403 && r.json.codigo === 'activar_2fa', `status ${r.status}`);
+check('al reiniciárselos, las sesiones que tenía abiertas dejan de valer (401)', r.status === 401, `status ${r.status}`);
+await esperar(1100);
+tkSeg = (await entrarSeg(CLAVE_SEG)).json.token;
+r = await call('GET', '/alumnos', undefined, tkSeg);
+check('y al volver a entrar tiene que activarlos de nuevo (403 activar_2fa)', r.status === 403 && r.json.codigo === 'activar_2fa', `status ${r.status}`);
 r = await call('PUT', `/roles/${rolSeg?.id}`, { exige_2fa: false });
 r = await call('GET', '/alumnos', undefined, tkSeg);
 check('si el rol deja de exigirlos, sigue trabajando', r.status === 200, `status ${r.status}`);
@@ -1839,6 +1845,94 @@ for (const a of [...importados, ...(await buscarImp('Sindoc' + uniq))]) {
   for (const p of (r.json.data?.pendientes || [])) await call('PATCH', `/cuotas/${p.id}/anular`);
   await call('DELETE', `/alumnos/${a.id}`);
 }
+
+// ─── Descargar todos los datos ───
+r = await call('GET', '/datos/exportar');
+const hojasDatos = r.json.data?.hojas || [];
+const hojaDe = (nombre) => hojasDatos.find((h) => h.nombre === nombre);
+check('descargar todos los datos: una hoja por tema, con sus títulos y sus filas',
+  r.status === 200 && ['Socios', 'Familias', 'Responsables', 'Actividades', 'Inscripciones', 'Cuotas', 'Recibos', 'Pagos', 'Movimientos', 'Descuentos y becas', 'Precios', 'Profesores', 'Asistencia', 'Usuarios'].every((n) => hojaDe(n))
+    && hojasDatos.every((h) => h.columnas.length > 0 && h.filas.every((f) => f.length === h.columnas.length)),
+  `status ${r.status} hojas=${hojasDatos.map((h) => h.nombre)}`);
+check('trae lo cargado, también lo dado de baja y lo anulado',
+  hojaDe('Socios')?.filas.length > 5 && hojaDe('Socios').filas.some((f) => f[9] === 'No') && hojaDe('Recibos')?.filas.some((f) => f[7] === 'Sí') && hojaDe('Movimientos')?.filas.length > 5,
+  `socios=${hojaDe('Socios')?.filas.length} recibos=${hojaDe('Recibos')?.filas.length} movimientos=${hojaDe('Movimientos')?.filas.length}`);
+const textoDatos = JSON.stringify(r.json.data || {});
+check('no salen contraseñas ni claves de los dos pasos', !/$2[aby]$dd$/.test(textoDatos) && !/password|totp_secreto|secreto/i.test(textoDatos), 'hay datos de acceso en la descarga');
+r = await call('GET', '/auditoria?limit=5');
+check('cada descarga queda en la auditoría', r.status === 200 && (r.json.data || []).some((a) => a.accion === 'exportar' && a.entidad === 'datos'), `status ${r.status}`);
+// Alguien que ve todo el club pero no tiene el permiso de descarga
+r = await call('POST', '/roles', { nombre: 'Sin descarga probe ' + uniq, alcance: 'todo', permisos: ['socios.ver', 'tesoreria.ver', 'auditoria.ver'] });
+const rolSinDescarga = r.json.data;
+await call('POST', '/usuarios', { nombre: 'Sin Descarga', email: `sindescarga${uniq}@test.com`, password: PROVISORIA, rol_id: rolSinDescarga?.id });
+const tkSinDescarga = (await entrar(`sindescarga${uniq}@test.com`)).json.token;
+r = await call('GET', '/datos/exportar', undefined, tkSinDescarga);
+check('sin el permiso no se descarga nada (403)', r.status === 403, `status ${r.status}`);
+r = await call('GET', '/datos/exportar', undefined, '');
+check('y sin sesión tampoco (401)', r.status === 401, `status ${r.status}`);
+
+
+// ─── Revisión de seguridad ───
+// Lo propio se cambia en «Mi cuenta», no desde Usuarios
+const yo = (await call('GET', '/auth/me')).json.user;
+r = await call('PUT', `/usuarios/${yo?.id}`, { password: 'otra-clave-bien-larga-2026' });
+check('desde Usuarios nadie se cambia su propia contraseña (400): va por Mi cuenta', r.status === 400, `status ${r.status}`);
+r = await call('PUT', `/usuarios/${yo?.id}`, { reiniciar_2fa: true });
+check('ni se reinicia sus propios dos pasos (400)', r.status === 400, `status ${r.status}`);
+r = await call('POST', '/auth/login', { email: 'admin@argdelsud.com', password: CLAVE_ADMIN }, '');
+check('y la contraseña del admin sigue siendo la misma', r.status === 200 && !!r.json.token, `status ${r.status}`);
+
+// Un rol que ve solo sus grupos no puede tener permisos que el servidor no sabe acotar
+r = await call('POST', '/roles', { nombre: 'Profe con cuotas probe ' + uniq, alcance: 'asignados', permisos: ['socios.ver', 'cuotas.ver'] });
+check('un rol «solo sus grupos» con un permiso de todo el club se rechaza (400)', r.status === 400, `status ${r.status} ${r.json.message || ''}`);
+r = await call('POST', '/roles', { nombre: 'Profe con inscripción probe ' + uniq, alcance: 'asignados', permisos: ['asistencia.tomar', 'actividades.inscribir'] });
+check('tampoco con inscribir alumnos (400)', r.status === 400, `status ${r.status}`);
+const rolProfeBase = (await call('GET', '/roles')).json.data.find((x) => x.nombre === 'profesor');
+r = await call('PUT', `/roles/${rolProfeBase?.id}`, { permisos: [...(rolProfeBase?.permisos || []), 'cuotas.ver'] });
+check('y al rol profesor no se le agrega ver cuotas (400)', r.status === 400, `status ${r.status}`);
+
+// Los dos pasos de un rol del sistema los decide solo la administración general
+r = await call('POST', '/roles', { nombre: 'Arma roles probe ' + uniq, alcance: 'todo', permisos: ['roles.gestionar', 'usuarios.ver'] });
+const rolArmaRoles = r.json.data;
+await call('POST', '/usuarios', { nombre: 'Arma Roles', email: `armaroles${uniq}@test.com`, password: PROVISORIA, rol_id: rolArmaRoles?.id });
+const tkArmaRoles = (await entrar(`armaroles${uniq}@test.com`)).json.token;
+r = await call('PUT', `/roles/${rolSuper?.id}`, { exige_2fa: false }, tkArmaRoles);
+check('quien arma roles sin ser administración general no le saca los dos pasos al superadmin (403)', r.status === 403, `status ${r.status}`);
+
+// La ficha del socio no muestra cuotas ni becas a quien no tiene esos permisos
+r = await call('GET', `/alumnos/${h2.id}`, undefined, tkSinDescarga);
+check('quien solo ve socios no recibe sus cuotas ni sus becas en la ficha',
+  r.status === 200 && r.json.data.inscripciones.length > 0 && r.json.data.inscripciones.every((i) => !('cuotas' in i) && !('descuentos' in i)), `status ${r.status}`);
+r = await call('GET', `/alumnos/${h2.id}`);
+check('quien tiene los permisos sí las ve', r.status === 200 && r.json.data.inscripciones.some((i) => Array.isArray(i.cuotas) && Array.isArray(i.descuentos)), `status ${r.status}`);
+
+// En el Excel de movimientos un texto no puede ser una fórmula
+r = await call('POST', '/tesoreria/movimientos', { tipo: 'egreso', monto: 1, cuenta_id: ctaEgreso.id, caja_id: cajaEf.id, descripcion: '=HYPERLINK("http://ejemplo.invalid","probe ' + uniq + '")' });
+const movFormula = r.json.data;
+const csvMov = await (await fetch(`${BASE}/tesoreria/exportar?desde=${hoyStr}&hasta=${hoyStr}`, { headers: { Authorization: `Bearer ${token}` } })).text();
+check('una descripción que empieza con = sale en el Excel como texto, no como fórmula',
+  r.status === 201 && csvMov.includes("'=HYPERLINK(") && !/(^|;)"?=HYPERLINK/m.test(csvMov), `status ${r.status}`);
+if (movFormula?.id) await call('POST', `/tesoreria/movimientos/${movFormula.id}/anular`, { motivo: 'Prueba automática' });
+
+// Cerrar sesión corta el acceso en el servidor
+const tkPorCerrar = (await entrar(`armaroles${uniq}@test.com`)).json.token;
+r = await call('GET', '/auth/me', undefined, tkPorCerrar);
+const antesDeCerrar = r.status;
+await esperar(1100);
+r = await call('POST', '/auth/logout', undefined, tkPorCerrar);
+const alCerrar = r.status;
+r = await call('GET', '/auth/me', undefined, tkPorCerrar);
+check('después de cerrar sesión, ese acceso ya no sirve (401)', antesDeCerrar === 200 && alCerrar === 200 && r.status === 401, `antes ${antesDeCerrar} · cerrar ${alCerrar} · después ${r.status}`);
+await esperar(1100);
+r = await entrar(`armaroles${uniq}@test.com`);
+check('y se puede volver a entrar', r.status === 200 && !!r.json.token, `status ${r.status}`);
+if (rolArmaRoles?.id) {
+  const usrArma = ((await call('GET', `/usuarios?search=armaroles${uniq}`)).json.data || [])[0];
+  if (usrArma?.id) await call('DELETE', `/usuarios/${usrArma.id}`);
+  await call('PUT', `/roles/${rolArmaRoles.id}`, { activo: false });
+}
+
+if (rolSinDescarga?.id) await call('PUT', `/roles/${rolSinDescarga.id}`, { activo: false });
 
 // ─── Limpieza ───
 // Se restauran las opciones y los precios que la prueba cambió (los precios se anulan: no se borran)

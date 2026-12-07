@@ -33,6 +33,7 @@ import misCursosRoutes from "./modules/misCursos/misCursos.routes";
 import rolRoutes from "./modules/roles/roles.routes";
 import tesoreriaRoutes from "./modules/tesoreria/tesoreria.routes";
 import importacionRoutes from "./modules/importacion/importacion.routes";
+import datosRoutes from "./modules/datos/datos.routes";
 import familiaRoutes from "./modules/familias/familias.routes";
 import { completarFamilias } from "./modules/familias/familias.service";
 import { iniciarGeneracionAutomatica } from "./modules/cuotas/generacion.service";
@@ -92,6 +93,7 @@ app.use("/api/portal-admin", portalAdminRoutes); // accesos y novedades (adminis
 app.use("/api/mis-cursos", misCursosRoutes);       // lo que ve un profesor
 app.use("/api/roles", rolRoutes);                  // roles y permisos configurables
 app.use("/api/importacion", importacionRoutes);    // carga de socios desde la planilla del club
+app.use("/api/datos", datosRoutes);                // descarga de todos los datos del club
 app.use("/api/tesoreria", tesoreriaRoutes);        // cuentas, cajas, movimientos y flujo
 app.use("/api/familias", familiaRoutes);           // familias y responsables
 
@@ -151,7 +153,8 @@ async function verificarEsquema(): Promise<void> {
                 OR (table_name = 'codigos_recuperacion' AND column_name = 'huella')
                 OR (table_name = 'cierres_mes' AND column_name = 'saldos')
                 OR (table_name = 'recibo_medios' AND column_name = 'estado')
-                OR (table_name = 'compromisos' AND column_name = 'vencimiento'))`;
+                OR (table_name = 'compromisos' AND column_name = 'vencimiento')
+                OR (table_name = 'usuarios' AND column_name = 'sesiones_desde'))`;
     } catch (err) {
         // Base caída o sin permisos de lectura del catálogo: no se bloquea el arranque por esto
         logger.warn({ err }, "No se pudo verificar el esquema de la base");
@@ -161,7 +164,7 @@ async function verificarEsquema(): Promise<void> {
     const hay = (tabla: string) => presentes.some((c) => c.table_name === tabla);
     const faltan = [
         ...(hay("pagos") && hay("taller_dias") ? [] : ["database/06_baja_logica.sql"]),
-        ...(hay("usuarios") ? [] : ["database/08_profesor_usuario.sql"]),
+        ...(presentes.some((c) => c.table_name === "usuarios" && c.column_name === "profesor_id") ? [] : ["database/08_profesor_usuario.sql"]),
         ...(hay("roles") && hay("rol_permisos") ? [] : ["database/09_roles_permisos.sql"]),
         ...(hay("movimientos") ? [] : ["database/10_tesoreria.sql"]),
         ...(hay("alumnos") && hay("responsables") ? [] : ["database/11_familias.sql"]),
@@ -173,6 +176,7 @@ async function verificarEsquema(): Promise<void> {
         ...(hay("cierres_mes") ? [] : ["database/17_cierres.sql"]),
         ...(hay("recibo_medios") ? [] : ["database/18_verificacion.sql"]),
         ...(hay("compromisos") ? [] : ["database/19_compromisos.sql"]),
+        ...(presentes.some((c) => c.table_name === "usuarios" && c.column_name === "sesiones_desde") ? [] : ["database/21_resguardos.sql"]),
     ];
 
     if (faltan.length > 0) {
